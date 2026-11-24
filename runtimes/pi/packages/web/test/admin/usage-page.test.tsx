@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { AdminAuthProvider } from "../../src/admin/auth/admin-auth-context.tsx";
 import { beijingBoundary, formatBeijing } from "../../src/admin/beijing-time.ts";
 import {
-	CACHE_UNKNOWN_TITLE,
 	EMPTY_FILTERS,
 	filterUsageRuns,
 	formatCacheCoverage,
@@ -223,13 +222,15 @@ describe("usage formatting and filtering", () => {
 });
 
 describe("usage page rendering", () => {
-	it("renders the page shell with the two independent calibers and time ranges", () => {
+	it("renders source filters and time ranges without the calculation notes", () => {
 		const html = renderToStaticMarkup(
 			<AdminAuthProvider>
 				<AdminUsagePage />
 			</AdminAuthProvider>,
 		);
 		expect(html).toContain("用量统计");
+		expect(html).not.toContain("口径：");
+		expect(html).not.toContain("Prompt Token =");
 		expect(html).toContain("Integration Run");
 		expect(html).not.toContain(">旧 AaaS Run</span>");
 		expect(html).toContain("Router");
@@ -269,7 +270,7 @@ describe("usage page rendering", () => {
 			expect(html).toContain(label);
 		}
 		expect(html).toContain("覆盖率 100.0%");
-		expect(html).toContain("data-tip=");
+		expect(html).not.toContain("data-tip=");
 	});
 
 	it("combines one fact per source without adding legacy totals or Router Task totals", () => {
@@ -310,7 +311,6 @@ describe("usage page rendering", () => {
 		expect(items[4]?.badge).toBe("—");
 		expect(items[5]?.value).toBe("—");
 		expect(items[5]?.badge).toBe("—");
-		expect(items[4]?.hint).toContain("不当作 0");
 		// Without a single complete record the accurate totals are unknown, not 0.
 		expect(items[1]?.value).toBe("—");
 		expect(items[2]?.value).toBe("—");
@@ -358,7 +358,7 @@ describe("usage page rendering", () => {
 		);
 		expect(html).toContain("准确 Token");
 		expect(html).toContain("部分用量 500");
-		expect(html).toContain("没有持久化的 provider usage");
+		expect(html).toContain("用量未记录");
 		expect(html).toContain("—");
 		expect(html).not.toContain(">0</span>");
 		expect(html).toContain('aria-sort="descending"');
@@ -380,7 +380,8 @@ describe("usage page rendering", () => {
 		expect(html).toContain("缓存命中");
 		expect(html).toContain("1,600 / 2,466 (39.4%)");
 		expect(html).toContain("0 / 800 (0.0%)");
-		expect(html).toContain(CACHE_UNKNOWN_TITLE);
+		expect(html).toContain("缓存用量未记录");
+		expect(html).not.toContain("不计入分母");
 		// Unknown cache data is never rendered as an explicit 0 / 0 (0.0%) hit rate.
 		expect(html).not.toContain("0 / 0 (0.0%)");
 	});

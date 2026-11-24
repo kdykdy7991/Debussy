@@ -83,59 +83,6 @@
 	white-space: nowrap;
 }
 
-/* ---- tooltip ---- */
-
-.hint {
-	position: relative;
-	display: inline-flex;
-	flex: none;
-	width: 13px;
-	height: 13px;
-	align-items: center;
-	justify-content: center;
-	padding: 0;
-	border: 1px solid var(--usage-ink-3);
-	border-radius: 50%;
-	background: none;
-	color: var(--usage-ink-3);
-	font-family: inherit;
-	font-size: 9px;
-	font-weight: 600;
-	line-height: 1;
-	cursor: help;
-}
-
-.hint::after {
-	content: attr(data-tip);
-	position: absolute;
-	bottom: calc(100% + 9px);
-	left: 50%;
-	z-index: 40;
-	width: max-content;
-	max-width: 290px;
-	padding: 9px 11px;
-	transform: translateX(-50%);
-	border-radius: 7px;
-	background: #173239;
-	box-shadow: 0 6px 20px rgba(12, 35, 40, 0.2);
-	color: #fff;
-	font-size: 11px;
-	font-weight: 400;
-	line-height: 1.65;
-	text-align: left;
-	white-space: normal;
-	opacity: 0;
-	visibility: hidden;
-	pointer-events: none;
-	transition: opacity 120ms ease;
-}
-
-.hint:hover::after,
-.hint:focus-visible::after {
-	opacity: 1;
-	visibility: visible;
-}
-
 /* ---- metrics ---- */
 
 .metrics {
@@ -660,11 +607,6 @@
 .sortActive {
 	color: var(--usage-accent-strong);
 	font-weight: 600;
-}
-
-.table th .hint {
-	margin-left: 5px;
-	vertical-align: middle;
 }
 
 .idCell {

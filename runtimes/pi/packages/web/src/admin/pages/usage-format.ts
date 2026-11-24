@@ -10,36 +10,6 @@ import { beijingDate, formatBeijing } from "../beijing-time.ts";
 
 const INTEGER = new Intl.NumberFormat("zh-CN");
 
-/**
- * 口径定义行：全局用量控制台与单会话 Usage 页共用同一套四个公式。
- * - Prompt Token = input + cacheRead + cacheWrite（provider prompt 规模，命中率的母）
- * - 缓存命中 Token = provider 上报的 cacheRead 之和（未上报缓存字段的调用既不计入分子也不计入分母）
- * - 非命中 Token = Prompt Token − 缓存命中 Token = input + cacheWrite（含 cacheWrite，不是纯 miss）
- * - Total Token 取 provider 上报值；OpenAI-Completions / Anthropic 由 runtime 计算
- */
-export const USAGE_CALIBER_LINE =
-	"Prompt Token = input + cacheRead + cacheWrite；缓存命中 Token = provider 上报的 cacheRead 之和（未上报缓存字段的调用不计入分子与分母）；非命中 Token = Prompt Token − 缓存命中 Token = input + cacheWrite；Total Token 取 provider 上报值（OpenAI-Completions / Anthropic 由 runtime 计算）。";
-
-/**
- * Prompt Token 的定义（缓存命中率的母）。
- * cacheWrite 只在 provider 用受支持的字段上报时才计入；没有这类上报时缓存写入属未知（不等于 0），
- * Prompt Token 与非命中 Token 会继承这一限制。
- */
-export const PROMPT_TOKEN_HINT =
-	"Prompt Token = input + cacheRead + cacheWrite（provider prompt 规模），是缓存命中率的母；cacheWrite 仅在 provider 用受支持字段上报时计入，没有这类上报时属未知（不等于 0）。";
-
-/** 缓存命中 Token 的定义：只累计 provider 明确上报的 cacheRead。 */
-export const CACHE_HIT_HINT =
-	"缓存命中 Token = provider 上报的 cacheRead 之和（按逐次 LLM 调用聚合）；未上报缓存字段的调用既不计入分子也不计入分母。";
-
-/** 非命中 Token 的定义：Prompt Token 减去命中部分，因此包含 cacheWrite。 */
-export const CACHE_MISS_HINT =
-	"非命中 Token = Prompt Token − 缓存命中 Token = input + cacheWrite（含 cacheWrite，不是纯 miss）。";
-
-/** Total Token 的来源随 provider 不同。 */
-export const TOTAL_TOKEN_HINT =
-	"Total Token：OpenAI-Responses / Google / Bedrock 取 provider 上报值；OpenAI-Completions 与 Anthropic 由 runtime 按 input + output + cacheRead + cacheWrite 计算。";
-
 export function formatInteger(value: number): string {
 	return INTEGER.format(value);
 }
@@ -108,9 +78,6 @@ export function formatPercent(rate: number | null): string {
 export function formatCacheCoverage(reported: number, unknown: number): string {
 	return formatCoveragePercent(reported, reported + unknown);
 }
-
-/** Shared explanation for records whose provider usage did not report cache fields. */
-export const CACHE_UNKNOWN_TITLE = "该请求未上报缓存字段（历史或代理未透传），不计入命中率分母";
 
 /**
  * 某一天的缓存命中 Token：当天没有任何记录上报缓存字段时，命中数是未知的，

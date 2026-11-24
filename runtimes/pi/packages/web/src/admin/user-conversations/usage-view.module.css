@@ -431,24 +431,6 @@
 	background: #a5b1bf !important;
 }
 
-.tableFoot {
-	padding: 12px 24px;
-	border-top: 1px solid #eef1f6;
-	background: #fafbfd;
-	color: #8290a3;
-	font-size: 11px;
-}
-
-.footnote {
-	color: #8a98aa;
-	font-size: 11px;
-	line-height: 1.7;
-}
-
-.footnote b {
-	color: #65758b;
-}
-
 .detailDrawer.detailDrawer {
 	width: min(460px, 100vw);
 }
@@ -496,16 +478,6 @@
 	font-weight: 700;
 	text-align: right;
 	overflow-wrap: anywhere;
-}
-
-.detailHint {
-	margin-top: 18px !important;
-	padding: 12px 14px;
-	border-radius: 8px;
-	background: #f3f6fc;
-	color: #74839a;
-	font-size: 12px;
-	line-height: 1.8;
 }
 
 @media (max-width: 1180px) {
@@ -562,9 +534,5 @@
 
 	.tableTop {
 		padding: 18px 16px 14px;
-	}
-
-	.tableFoot {
-		padding: 12px 16px;
 	}
 }

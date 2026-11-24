@@ -8,9 +8,6 @@ import { useState } from "react";
 import { AuroraPill } from "../aurora/Pill.tsx";
 import { WORK_STATUS } from "./orchestration-ui.ts";
 import {
-	CACHE_HIT_HINT,
-	CACHE_MISS_HINT,
-	CACHE_UNKNOWN_TITLE,
 	coverageLabel,
 	formatCacheCoverage,
 	formatCacheHitMiss,
@@ -22,24 +19,13 @@ import {
 	formatInteger,
 	formatPercent,
 	formatRunTime,
-	PROMPT_TOKEN_HINT,
 	shortId,
 	usageSourceLabel,
-	USAGE_CALIBER_LINE,
 	type UsageSort,
 	type UsageSortKey,
 	type UsageTab,
 } from "./usage-format.ts";
 import styles from "./usage-page.module.css";
-
-/** Compact hover/focus tooltip for caliber and field notes; no extra page space. */
-export function UsageHint({ text }: { readonly text: string }): React.ReactElement {
-	return (
-		<button type="button" className={styles.hint} data-tip={text} aria-label={text}>
-			i
-		</button>
-	);
-}
 
 export interface UsageFilterOption {
 	readonly value: string;
@@ -77,7 +63,6 @@ export function UsageFilterSelect({
 export interface UsageMetricItem {
 	readonly id: string;
 	readonly label: string;
-	readonly hint: string;
 	readonly value: string;
 	readonly badge?: string;
 	readonly note?: string;
@@ -124,7 +109,6 @@ export function UsageMetrics({ items }: { readonly items: readonly UsageMetricIt
 							{METRIC_ICONS[item.icon]}
 						</svg>
 						<span>{item.label}</span>
-						<UsageHint text={item.hint} />
 					</div>
 					<div className={styles.metricValueRow}>
 						<strong className={styles.metricValue}>{item.value}</strong>
@@ -134,18 +118,6 @@ export function UsageMetrics({ items }: { readonly items: readonly UsageMetricIt
 				</div>
 			))}
 		</section>
-	);
-}
-
-/**
- * 口径定义行：Prompt Token / 缓存命中 / 非命中 / Total 四个公式的可见说明。
- * 全局用量控制台与单会话 Usage 页共用同一段文案，避免两处口径漂移。
- */
-export function UsageCaliberLine(): React.ReactElement {
-	return (
-		<p className={styles.muted} data-usage-caliber="true">
-			口径：{USAGE_CALIBER_LINE}
-		</p>
 	);
 }
 
@@ -205,7 +177,6 @@ export function UsageTrend({
 		<section className={styles.trendCard} aria-label="Tokens 按天趋势">
 			<div className={styles.trendTitleRow}>
 				<h2 className={styles.trendTitle}>Tokens · 趋势</h2>
-				<UsageHint text="按北京时间自然日汇总完整上报的总 Token。柱内区分已确认的缓存命中、非命中，以及输出或无缓存分项的其余 Token。" />
 				<div className={styles.legend} aria-hidden="true">
 					<span className={styles.legendItem}>
 						<i className={`${styles.legendDot} ${styles.legendDotCache}`} />
@@ -432,26 +403,26 @@ function SortHeader({
 	sortKey,
 	sort,
 	onSort,
-	hint,
+	title,
 }: {
 	readonly label: string;
 	readonly sortKey: UsageSortKey;
 	readonly sort: UsageSort;
 	readonly onSort: (key: UsageSortKey) => void;
-	readonly hint?: string;
+	readonly title?: string;
 }): React.ReactElement {
 	const active = sort.key === sortKey;
 	return (
 		<th scope="col" aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
 			<button
 				type="button"
+				title={title}
 				className={`${styles.sortButton} ${active ? styles.sortActive : ""}`}
 				onClick={() => onSort(sortKey)}
 			>
 				{label}
 				<span aria-hidden="true">{active ? (sort.direction === "asc" ? "↑" : "↓") : "⇅"}</span>
 			</button>
-			{hint && <UsageHint text={hint} />}
 		</th>
 	);
 }
@@ -488,8 +459,8 @@ function AccurateTokens({ run }: { readonly run: AdminUsageRunRow }): React.Reac
 				className={styles.muted}
 				title={
 					run.tokenCoverage === "partial"
-					? `已知部分用量 ${formatInteger(run.partialTokens)}，单独统计`
-						: "该记录没有持久化的 provider usage"
+					? `部分用量 ${formatInteger(run.partialTokens)}`
+					: "用量未记录"
 				}
 			>
 				—
@@ -503,23 +474,12 @@ function CacheHitMiss({ run }: { readonly run: AdminUsageRunRow }): React.ReactE
 	const text = formatCacheHitMiss(run);
 	if (text === null) {
 		return (
-			<span className={styles.muted} title={CACHE_UNKNOWN_TITLE}>
+			<span className={styles.muted} title="缓存用量未记录">
 				—
 			</span>
 		);
 	}
-	return (
-		<span
-			className={styles.cacheText}
-			title={
-				run.cachePromptTokens === null
-					? `缓存命中 Token / 非命中 Token（加权命中率）。${CACHE_HIT_HINT}${CACHE_MISS_HINT}`
-					: `缓存命中 Token / 非命中 Token（加权命中率）；Prompt Token ${formatInteger(run.cachePromptTokens)}。${CACHE_MISS_HINT}`
-			}
-		>
-			{text}
-		</span>
-	);
+	return <span className={styles.cacheText}>{text}</span>;
 }
 
 export function UsageRunsTable({
@@ -545,7 +505,7 @@ export function UsageRunsTable({
 							sortKey="createdAt"
 							sort={sort}
 							onSort={onSort}
-							hint="创建时间和趋势图均按北京时间显示。"
+							title="北京时间"
 						/>
 						<th scope="col">Run ID</th>
 						<th scope="col">接入</th>
@@ -556,13 +516,9 @@ export function UsageRunsTable({
 							sortKey="accurateTokens"
 							sort={sort}
 							onSort={onSort}
-							hint="仅完整 llmUsage 的记录计入；不完整或无 usage 显示 —，部分用量 单独保留可查看，不计入总量。"
 						/>
 						{visible.has("cache") && (
-							<th
-								scope="col"
-								title={`缓存命中 Token / 非命中 Token（加权命中率）；未上报缓存字段显示 —，不计入分母。${CACHE_HIT_HINT}${CACHE_MISS_HINT}`}
-							>
+							<th scope="col" title="命中 / 非命中（命中率）">
 								缓存命中
 							</th>
 						)}
@@ -572,7 +528,6 @@ export function UsageRunsTable({
 								sortKey="accurateLlmCallCount"
 								sort={sort}
 								onSort={onSort}
-								hint="只统计完整 llmUsage 记录中可准确覆盖的调用次数。"
 							/>
 						)}
 						<SortHeader
@@ -580,7 +535,7 @@ export function UsageRunsTable({
 							sortKey="durationMs"
 							sort={sort}
 							onSort={onSort}
-							hint="执行耗时 = assignment 开始到结束，不包含排队时间；无记录显示 —，真实的 0 毫秒显示 0 ms。"
+							title="不含排队时间"
 						/>
 						{visible.has("coverage") && <th scope="col">Token 覆盖</th>}
 						{visible.has("version") && <th scope="col">冻结版本</th>}
@@ -631,9 +586,7 @@ export function UsageRunsTable({
 								<td className={styles.nowrap}>{formatDuration(run.durationMs)}</td>
 								{visible.has("coverage") && (
 									<td>
-										<span className={styles.coverageText} title={coverageHint(run)}>
-											{coverageLabel(run.tokenCoverage)}
-										</span>
+										<span className={styles.coverageText}>{coverageLabel(run.tokenCoverage)}</span>
 									</td>
 								)}
 								{visible.has("version") && (
@@ -653,13 +606,6 @@ export function UsageRunsTable({
 	);
 }
 
-function coverageHint(run: AdminUsageRunRow): string {
-	if (run.tokenCoverage === "complete") return "本记录每次 LLM 调用都有 provider usage，已计入准确总量。";
-	if (run.tokenCoverage === "partial")
-		return `已知部分用量 ${formatInteger(run.partialTokens)}，单独统计。`;
-	return "没有持久化的 provider usage，准确 Token 与 LLM 调用次数均显示 —。";
-}
-
 export function UsageGroupTable({
 	rows,
 	label,
@@ -676,26 +622,11 @@ export function UsageGroupTable({
 					<tr>
 						<th scope="col">{label}</th>
 						<th scope="col">数量</th>
-						<th scope="col">完整 / 部分 / 无 usage</th>
+						<th scope="col">完整 / 部分 / 无记录</th>
 						<th scope="col">准确 Token</th>
-						<th
-							scope="col"
-							title={`仅统计完整 provider usage 且明确上报缓存字段的记录；无命中也有 0 值。${CACHE_HIT_HINT}`}
-						>
-							缓存命中 Token
-						</th>
-						<th
-							scope="col"
-							title={`命中率 = 缓存命中 Token / Prompt Token（按 Prompt Token 加权）；没有上报记录时显示 —。${PROMPT_TOKEN_HINT}`}
-						>
-							缓存命中率
-						</th>
-						<th
-							scope="col"
-							title="缓存覆盖 = 上报了缓存字段的 LLM 调用次数 / (上报 + 未上报)；未上报的调用按未知处理，不当作未命中。"
-						>
-							缓存覆盖
-						</th>
+						<th scope="col">缓存命中 Token</th>
+						<th scope="col">缓存命中率</th>
+						<th scope="col">缓存覆盖</th>
 						<th scope="col">LLM 调用</th>
 						<th scope="col">平均 / 最长耗时</th>
 						<th scope="col">部分用量</th>
@@ -722,7 +653,7 @@ export function UsageGroupTable({
 									{row.completeCount === 0 ? (
 										<span
 											className={styles.muted}
-											title="该分组没有完整 provider usage 的记录，准确 Token 未知。"
+											title="无完整用量记录"
 										>
 											—
 										</span>
@@ -732,7 +663,7 @@ export function UsageGroupTable({
 								</td>
 								<td className={styles.numeric}>
 									{row.cacheReportedRuns === 0 ? (
-										<span className={styles.muted} title="该分组没有上报缓存字段的记录，命中 Token 未知。">
+										<span className={styles.muted} title="缓存用量未记录">
 											—
 										</span>
 									) : (
@@ -754,12 +685,7 @@ export function UsageGroupTable({
 									{formatDuration(row.avgDurationMs === 0 ? null : row.avgDurationMs)} /{" "}
 									{formatDuration(row.maxDurationMs === 0 ? null : row.maxDurationMs)}
 								</td>
-								<td
-									className={styles.numeric}
-									title="不完整或取消 Turn 已确认的用量，或历史仅最后一次调用；不计入准确总量。"
-								>
-									{formatInteger(row.partialTokens)}
-								</td>
+								<td className={styles.numeric}>{formatInteger(row.partialTokens)}</td>
 								<td className={styles.numeric}>{formatCoveragePercent(row.completeCount, row.runCount)}</td>
 							</tr>
 						))

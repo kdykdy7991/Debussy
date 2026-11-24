@@ -100,7 +100,7 @@ describe("Session Usage · redesigned view", () => {
 		]) {
 			expect(source).not.toContain(stale);
 		}
-		for (const kept of ["SESSION ANALYTICS", "Prompt 与缓存变化", "执行情况", "逐次 LLM 调用", "统计说明"]) {
+		for (const kept of ["SESSION ANALYTICS", "Prompt 与缓存变化", "执行情况", "逐次 LLM 调用"]) {
 			expect(source).toContain(kept);
 		}
 	});
@@ -219,7 +219,7 @@ describe("Session Usage · redesigned view", () => {
 		expect(html).toContain("530.0 ms");
 		expect(html).toContain("查看第 2 次 LLM 调用详情");
 		expect(html).toContain('tabindex="0"');
-		expect(html).toContain("统计说明");
+		expect(html).not.toContain("统计说明");
 	});
 
 	it("hides performance columns entirely for historical sessions", () => {
@@ -233,10 +233,9 @@ describe("Session Usage · redesigned view", () => {
 			],
 		});
 		const html = renderToStaticMarkup(<UsageContent data={data} />);
-		expect(html).toContain("此会话没有逐次性能采集数据，性能列已自动隐藏。");
-		expect(html).not.toContain("调用耗时</span>");
-		expect(html).not.toContain("首生成延迟</span>");
-		expect(html).not.toContain("观测 TPS</span>");
+		expect(html).not.toContain("调用耗时");
+		expect(html).not.toContain("首生成延迟");
+		expect(html).not.toContain("观测 TPS");
 	});
 
 	it("shows empty chart state when no call has reliable prompt facts", () => {
@@ -245,7 +244,7 @@ describe("Session Usage · redesigned view", () => {
 			calls: [call({ usageReported: false, contextTokens: null, promptTokens: null })],
 		});
 		const html = renderToStaticMarkup(<UsageContent data={data} />);
-		expect(html).toContain("没有可靠的 Prompt 分项");
+		expect(html).toContain("暂无 Prompt 分项数据");
 		expect(html).toContain("历史数据不完整");
 		expect(html).toContain("—");
 	});
@@ -268,7 +267,7 @@ describe("Session Usage · redesigned view", () => {
 		expect(drawer).toContain("4,800");
 		expect(drawer).toContain("79");
 		expect(drawer).toContain("770.0 ms");
-		expect(drawer).toContain("不等于模型内部纯推理性能");
+		expect(drawer).not.toContain("不等于模型内部纯推理性能");
 	});
 
 	it("maps call terminal states to user-facing labels", () => {

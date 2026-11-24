@@ -20,7 +20,6 @@ import { navigate } from "../router.ts";
 import { errorMessage, WORK_STATUS } from "./orchestration-ui.ts";
 import { OrchestrationWorkDetail } from "./orchestration-work-detail.tsx";
 import {
-	CACHE_HIT_HINT,
 	downloadCsv,
 	EMPTY_FILTERS,
 	filterUsageRuns,
@@ -29,7 +28,6 @@ import {
 	formatCoveragePercent,
 	formatPercent,
 	formatRunTime,
-	PROMPT_TOKEN_HINT,
 	shortId,
 	sortUsageRuns,
 	usageExecutionSourceLabel,
@@ -44,12 +42,10 @@ import styles from "./usage-page.module.css";
 import {
 	OPTIONAL_COLUMNS,
 	type OptionalColumn,
-	UsageCaliberLine,
 	UsageColumnsMenu,
 	type UsageFilterOption,
 	UsageFilterSelect,
 	UsageGroupTable,
-	UsageHint,
 	type UsageMetricItem,
 	UsageMetrics,
 	UsagePagination,
@@ -134,14 +130,12 @@ export function metricItems(kind: UsageKind, coverage: AdminUsageViewStats["cove
 		{
 			id: "runs",
 			label: `${recordName}数`,
-			hint: "Chat 按结束的 Turn 统计，旧入口按 Run 统计，Router 按 Operation 统计。",
 			value: formatCompact(coverage.runCount),
 			icon: "run",
 		},
 		{
 			id: "tokens",
 			label: "准确 Token",
-			hint: "仅累加每次 LLM 调用都有完整 provider usage 的记录；部分用量 与无 usage 记录不计入，也不会用 0 代替。",
 			// Without a single complete record the total is unknown, not zero.
 			value: coverage.completeCount === 0 ? "—" : formatCompact(coverage.accurateTokens),
 			note: coverage.partialCount > 0 ? `已知部分 ${formatCompact(coverage.partialTokens)}` : undefined,
@@ -150,14 +144,12 @@ export function metricItems(kind: UsageKind, coverage: AdminUsageViewStats["cove
 		{
 			id: "calls",
 			label: "已记录 LLM 调用次数",
-			hint: "只统计完整用量且保存了调用记录的执行。Router 调用次数来自逐次模型记录。",
 			value: coverage.llmCallCount === 0 ? "—" : formatCompact(coverage.llmCallCount),
 			icon: "call",
 		},
 		{
 			id: "complete",
 			label: `完整记录${recordName}数`,
-			hint: "拥有完整 provider usage 的记录数；覆盖率 = 完整记录数 / 当前视图总数。",
 			value: formatCompact(coverage.completeCount),
 			badge: formatCoveragePercent(coverage.completeCount, coverage.runCount),
 			icon: "check",
@@ -165,7 +157,6 @@ export function metricItems(kind: UsageKind, coverage: AdminUsageViewStats["cove
 		{
 			id: "cacheHitTokens",
 			label: "缓存命中 Token",
-			hint: `仅统计完整 provider usage 且明确上报缓存字段的 LLM 调用；同一轮里未上报缓存的调用按未知处理，既不计入命中也不计入 Prompt Token，不当作 0 或未命中。badge 为缓存数据覆盖率（按调用次数），无有效分母时显示 —。${CACHE_HIT_HINT}${PROMPT_TOKEN_HINT}`,
 			// With no reported cache calls the aggregate is 0, but showing 0 would
 			// imply "zero hits" for unknown data; show the same unknown marker.
 			value: coverage.cacheReportedCalls === 0 ? "—" : formatCompact(coverage.cacheHitTokens),
@@ -175,7 +166,6 @@ export function metricItems(kind: UsageKind, coverage: AdminUsageViewStats["cove
 		{
 			id: "cacheHitRate",
 			label: "缓存命中率",
-			hint: `仅统计完整 provider usage 且明确上报缓存字段的 LLM 调用；命中率按 Prompt Token 加权；未上报的调用按未知处理，不当作 0 或未命中。${PROMPT_TOKEN_HINT}`,
 			value: formatPercent(coverage.cacheHitRate),
 			badge: cacheCoverage,
 			icon: "cache",
@@ -395,9 +385,6 @@ function ConnectedUsagePage(): React.ReactElement {
 			<AuroraPageHeader
 				title="用量统计"
 				titleId="usage-title"
-				meta={
-					<UsageHint text="按来源区分 Chat Turn、旧 Run 和 Router Operation。已知部分用量单独展示。" />
-				}
 				actions={
 					<div className={styles.headerActions}>
 						<AuroraButton size="sm" icon={REFRESH_ICON} disabled={refreshing} onClick={() => load(true)}>
@@ -456,7 +443,6 @@ function ConnectedUsagePage(): React.ReactElement {
 				{summary && <span className={styles.updated}>更新于 {formatRunTime(summary.generatedAt)} 北京时间</span>}
 			</div>
 
-			<UsageCaliberLine />
 			{refreshError && (
 				<div className={styles.error} role="alert">
 					刷新失败，当前显示上次的数据：{refreshError}
@@ -477,7 +463,7 @@ function ConnectedUsagePage(): React.ReactElement {
 				</div>
 			)}
 			{state.kind === "loaded" && viewRuns === null && (
-				<UsageViewStatsEmpty message="当前服务版本尚未提供该口径的明细聚合，请升级管理服务后刷新。" />
+				<UsageViewStatsEmpty message="当前服务版本未提供用量明细，请升级后刷新。" />
 			)}
 			{kind === "all" && summary && (!summary.chat || !summary.orchestration?.view || !summary.router) && (
 				<p className={styles.state}>当前管理服务仅提供部分来源的用量数据。</p>

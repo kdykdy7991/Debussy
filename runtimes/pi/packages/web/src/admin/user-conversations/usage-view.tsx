@@ -168,21 +168,21 @@ export function performanceColumns(): readonly TableColumn<ConversationSessionLl
 	return [
 		{
 			key: "durationMs",
-			header: <span title="Runtime 观察到的请求总耗时（单调时钟）">调用耗时</span>,
+			header: "调用耗时",
 			render: (row) => formatDuration(row.timing?.durationMs),
 			align: "right",
 			width: 96,
 		},
 		{
 			key: "firstOutputLatencyMs",
-			header: <span title="Runtime 观察到首个文本、Reasoning 或 Tool Call 生成增量的延迟">首生成延迟</span>,
+			header: "首生成延迟",
 			render: (row) => formatTimingMs(row.timing?.firstOutputLatencyMs),
 			align: "right",
 			width: 104,
 		},
 		{
 			key: "observedOutputTps",
-			header: <span title="客户端观察到的近似输出吞吐，不是 vLLM 内部纯推理 TPS">观测 TPS</span>,
+			header: "观测 TPS",
 			render: (row) => formatObservedTps(row.observedOutputTps),
 			align: "right",
 			width: 108,
@@ -216,7 +216,7 @@ export function CallDetailDrawer({
 			onClose={onClose}
 		>
 			<div className={styles.detailTag}>
-				{call.usageReported ? "Provider 已上报" : "用量未知"}
+				{call.usageReported ? "用量已记录" : "用量未知"}
 				{` · ${formatCallStatus(call.status)}`}
 			</div>
 			<section className={styles.detailSection}>
@@ -245,7 +245,6 @@ export function CallDetailDrawer({
 					<DetailRow label="Timing" value="—（历史记录未采集）" />
 				)}
 			</section>
-			<p className={styles.detailHint}>Timing / TPS 是 Runtime 客户端观察值，不等于模型内部纯推理性能。</p>
 		</OrchestrationDrawer>
 	);
 }
@@ -279,7 +278,6 @@ export function UsageView({ api, conversationId }: UsageViewProps): React.ReactE
 			<EmptyState
 				kind="loading"
 				title="汇总会话用量中…"
-				description="读取 turn/end 中的逐次 Provider 用量。"
 				compact
 			/>
 		);
@@ -430,8 +428,7 @@ export function UsageContent({ data }: { readonly data: ConversationSessionUsage
 					{points.length === 0 ? (
 						<EmptyState
 							kind="empty"
-							title="没有可靠的 Prompt 分项"
-							description="逐次调用缺少 provider 上报的分项用量，无法生成变化图。"
+							title="暂无 Prompt 分项数据"
 							compact
 						/>
 					) : (
@@ -477,7 +474,6 @@ export function UsageContent({ data }: { readonly data: ConversationSessionUsage
 					<div className={styles.chartFooter}>
 						<span>Prompt 变化 <b>{formatSignedDelta(promptDelta, "tokens")}</b></span>
 						<span>缓存读取变化 <b className={styles.positive}>{formatSignedDelta(cacheDelta, "tokens")}</b></span>
-						<span>仅展示缓存读取已确认的调用</span>
 					</div>
 				</section>
 
@@ -521,19 +517,8 @@ export function UsageContent({ data }: { readonly data: ConversationSessionUsage
 					}}
 					rowAriaLabel={(row) => `查看第 ${row.index} 次 LLM 调用详情`}
 					emptyTitle="没有逐次用量记录"
-					emptyDescription="该会话的 turn/end 事件未包含 llmUsage.calls[]。"
 				/>
-				<p className={styles.tableFoot}>
-					{hasPerformance
-						? "调用编号不假定每个 Turn 从 1 开始；缺失的 Timing 显示「—」，历史记录不会回填。"
-						: "此会话没有逐次性能采集数据，性能列已自动隐藏。"}
-				</p>
 			</section>
-
-			<p className={styles.footnote}>
-				<b>统计说明</b>　累计是 Provider 已确认的消耗，不完整时可能低于实际值；Prompt 表示单次输入规模。
-				性能指标是 Runtime 客户端观测值，不代表模型内部推理速度。
-			</p>
 
 			{selectedCall !== undefined ? (
 				<CallDetailDrawer call={selectedCall} onClose={() => setSelectedIndex(null)} />
