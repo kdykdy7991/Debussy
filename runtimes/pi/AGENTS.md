@@ -1,5 +1,15 @@
 # Development Rules
 
+## Project Documentation
+
+This subtree is the upstream Pi agent runtime. The project-level rules for Debussy live in the repository root, outside this directory:
+
+- `../../AGENTS.md` — shared development entry; read it and `../../.specify/memory/constitution.md`. These govern this subtree; the rules below supplement them.
+- `../../docs/DEVELOPMENT.md` — environment setup, start commands, checks, tests and troubleshooting.
+- `../../docs/README.md` — project documentation entry point.
+
+Use current code and tests to verify behaviour; confirm requirements from the current task.
+
 ## Conversational Style
 
 - Keep answers short and concise
@@ -18,14 +28,13 @@
 - **No inline imports** (`await import()`, `import("pkg").Type`, dynamic type imports). Top-level imports only.
 - Never remove or downgrade code to fix type errors from outdated deps; upgrade the dep instead.
 - Use only erasable TypeScript syntax (Node strip-only mode) in code checked by the root config (`packages/*/src`, `packages/*/test`, `packages/coding-agent/examples`): no parameter properties, `enum`, `namespace`/`module`, `import =`, `export =`, or other constructs needing JS emit. Use explicit fields with constructor assignments.
-- Always ask before removing functionality or code that appears intentional.
-- Do not preserve backward compatibility unless the user asks for it.
+- Preserve committed contracts and actual caller dependencies per the Debussy constitution. Fix confirmed defects autonomously within authorized scope; confirm removal of intentional functionality or compatibility breaks only when not already authorized.
 - Never hardcode key checks (e.g. `matchesKey(keyData, "ctrl+x")`). Add defaults to `DEFAULT_EDITOR_KEYBINDINGS` or `DEFAULT_APP_KEYBINDINGS` so they stay configurable.
 - Never modify `packages/ai/src/models.generated.ts` directly; update `packages/ai/scripts/generate-models.ts` instead, then regenerate. Including the resulting `models.generated.ts` diff is always OK, even if regeneration includes unrelated upstream model metadata changes.
 
 ## Commands
 
-- After code changes (not docs): `npm run check` (full output, no tail). Fix all errors, warnings, and infos before committing. Does not run tests.
+- Choose checks by change impact and risk; prefer targeted, read-only checks and reuse valid evidence. Do not default to repository-wide tests or write-mode checks. `npm run check` includes repository-wide `biome check --write` and some tests; use it only when the impact warrants it and its writes will not touch unrelated work. Inspect its full output and resolve relevant findings; disclose unrelated failures without widening scope.
 - Never run `npm run build` or `npm test` unless requested by the user.
 - Never run the full vitest suite directly: it includes e2e tests that activate when endpoint/auth env vars are present. For all non-e2e tests, run `./test.sh` from the repo root. Otherwise run specific tests from the package root: `node ../../node_modules/vitest/dist/cli.js --run test/specific.test.ts`.
 - If you create or modify a test file, run it and iterate on test or implementation until it passes.
@@ -159,4 +168,4 @@ Attribution:
 
 ## User Override
 
-If the user's instructions conflict with any rule in this document, ask for explicit confirmation before overriding. Only then execute their instructions.
+Follow the Debussy constitution's instruction priority. Explicit user authorization takes precedence over these module rules; do not ask for the same authorization again.
