@@ -1,12 +1,14 @@
 # Agent 任务 API 接入说明
 
-Router V1 中文开发者文档位于 `/api/aaas-docs/`，包含快速开始、六个核心接口和两个 MCP 发现接口。本地默认地址为 `http://127.0.0.1:5176/api/aaas-docs/`。
+Router V1 中文开发者文档位于 `/api/aaas-docs/`，包含快速开始、六个核心接口和两个 MCP 发现接口。本次联调地址为 `http://10.113.114.88:8768/api/aaas-docs/`。监控平台接入请使用 [Router API 接入指南](./router-api-integration-guide.md)。
 
 OpenAPI JSON 位于 `/api/aaas-docs/v1/public/openapi.json`，Key 管理文档位于 `/api/aaas-docs/v1/openapi.json`。
 
 ## API Key 与 Router V1
 
 新任务使用 [Router V1](../../../specs/002-router-v1/contracts.md)。在「接入管理 → API Key」签发 Key 并设置直接能力，调用时使用 `Authorization: Bearer <API Key>`。Key 创建或轮换时返回明文，请妥善保管。
+
+Router Key 的上下文管理默认使用 `refold-pi/v2`（ReFold + Handoff）。可改为 `handoff-only/v1`。每次 Operation 受理时冻结配置，历史已冻结的 V1 仍可查看。
 
 | 调用 | 方法与路径 |
 | --- | --- |

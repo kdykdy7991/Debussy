@@ -1,17 +1,17 @@
 # Router V1 正式契约
 
 中文开发者文档位于 `/api/aaas-docs/`，提供快速开始，并从 `/api/aaas-docs/v1/public/openapi.json` 读取六条 Router 接口和两条 MCP 发现接口。
-管理员可在「接入管理 → API Key」页点击「Router API 文档」，在新标签页打开同一份文档。
+管理员可在「接入管理 → API Key」页点击「Router API 文档」。面向调用方的独立版本见 [Router API 接入指南](../../runtimes/pi/docs/router-api-integration-guide.md)。
 
 ## 通用约定
 
 - 身份：`Authorization: Bearer <API Key>`，与旧 `oi_` Integration Token 互斥。
-- 写入幂等：`Idempotency-Key` 必填，作用域 `(tenant_id, key_id, request_scope, scope_id, idempotency_key)`。创建时 `scope_id = key_id`（按 Key 隔离），追加时 `scope_id = task_id`（按 Key + 目标 Task 隔离）；同一键可用于不同 Task 的追加，但同一 Task 重复登记同一键被唯一约束拒绝。同作用域同请求返回原资源并 `duplicate: true`，内容不同返回 `409 IDEMPOTENCY_CONFLICT`。
+- 写入幂等：创建和追加的 `Idempotency-Key` 必填，取消无需幂等头。作用域 `(tenant_id, key_id, request_scope, scope_id, idempotency_key)`。创建时 `scope_id = key_id`（按 Key 隔离），追加时 `scope_id = task_id`（按 Key + 目标 Task 隔离）；同一键可用于不同 Task 的追加，但同一 Task 重复登记同一键被唯一约束拒绝。同作用域同请求返回原资源并 `duplicate: true`，内容不同返回 `409 IDEMPOTENCY_CONFLICT`。
 - 能力范围：双入口 Key 创建 Task 和追加 Input 时必须在请求头携带 `X-Router-Capability-Scope: router` 才使用 Key 直接能力；旧客户端不带该头时 MCP 发现沿旧配置解析。Router-only Key 默认读取直接能力，显式 `legacy` 被拒绝。Router 发现与受理共用同一解析结果。Task、Operation 和事件查询及取消按原 Key 校验归属，不读取范围头。
 - 管理端可在 Key 的直接能力中设置 `local_tools: ["bash"]`。该授权随 Operation 冻结，创建和追加请求无此字段。`mcp_servers: []` 仅关闭本次 MCP 选择。授权 Bash 的 Operation 使用受限运行环境，环境未配置或启动失败时可能返回 `SANDBOX_UNAVAILABLE` 或 `SANDBOX_START_FAILED`。部署与验收见[离线运行环境](../../docs/deployment/router-sandbox.md)。
 - 凭据：请求体只提交密封前的分层值，服务端立即密封；任何响应、错误、公开事件与进度不包含凭据值。
 - 响应包络：`{ "data": ..., "requestId": "..." }`；错误包络：`{ "error": { "code", "message", "requestId", "retryable" } }`。
-- 游标：`after` 为不透明字符串，编码 Task 内递增 sequence；`GET /tasks/{id}` 与 `GET /tasks/{id}/events` 的 `limit` 默认 50、上限 200。响应返回 `next_cursor` 与 `has_more`，客户端按 sequence 去重；公开 Events 的 `sequence` 为十进制字符串。
+- 游标：`after` 为非负十进制字符串，最大 9223372036854775807，建议原样传回；`GET /tasks/{id}` 与 `GET /tasks/{id}/events` 的 `limit` 默认 50、上限 200。响应返回 `next_cursor` 与 `has_more`，客户端按 sequence 去重；公开 Events 的 `sequence` 为十进制字符串。
 - 输入正文唯一存于 `user.message` History 事件的 `payload.text`；Operation 只存 `input_event_sequence`，复合外键保证事件、Operation 与 Task 同属。Task 不保存输入副本。History 只有一个递增 sequence；`user.message`、`assistant.message`、`tool.call`、`tool.result` 为原始事实，不进入公开 Events；公开 Events 为按类型绑定严格 payload 的投影视图。
 - 排队默认 1 小时，平台凭据上限 30 分钟；受理预算检查按前序剩余预算、本次执行预算与余量协调两者，V1 无凭据续期接口。前序失败只导致已排队 Operation 被取消，取消原因为 `PREDECESSOR_FAILED`；调用方仍可提交新输入。
 - `operation.progress` 可选，字段白名单仅 `stage`、`stage_at`、`tools_completed`、`tools_total`、`updated_at`。来源只可是可验证执行阶段/工具完成计数；禁止模型思考、工具原始参数与原始返回。
@@ -66,7 +66,7 @@
 }
 ```
 
-错误：`400 INVALID_REQUEST`、`400 MISSING_CREDENTIAL`、`403 CAPABILITY_SCOPE_REQUIRED`、`403 CAPABILITY_UNAVAILABLE`、`409 IDEMPOTENCY_CONFLICT`、`413 PAYLOAD_TOO_LARGE`、`401 UNAUTHORIZED`。
+错误见通用表。创建可能因凭据窗口不足返回 422，等待队列满的 429 用于追加。
 
 ## 2. POST /api/aaas/v1/tasks/{id}/inputs
 
@@ -110,9 +110,9 @@
 {
   "data": {
     "id": "<uuid>",
-    "status": "active",
-    "cleanup_status": "pending",
-    "cleanup_reason": "cleanup pending after failure",
+    "status": "idle",
+    "cleanup_status": "none",
+    "cleanup_reason": null,
     "latest_result": { "operation_id": "<uuid>", "result": "<text>" },
     "latest_operation": { "id": "<uuid>", "status": "failed", "error": { "code": "EXECUTION_FAILED" } },
     "operations": [{ "id": "<uuid>", "sequence": 1, "status": "completed" }],
@@ -124,7 +124,7 @@
 }
 ```
 
-`cleanup_status: "pending"` 表示 Task 仍有清理占用。此时未永久取消的 Task 为 `active`，已永久取消的 Task 为 `canceled`。`idle` 表示任务当前无排队、执行或清理占用。`latest_result` 只指向最近一个 completed Operation，失败不覆盖上次成功结果。Usage 未知不为零。错误：`404 TASK_NOT_ACCESSIBLE`。
+未取消时 `cleanup_status` 为 `none`。已取消且仍有执行占用时为 `pending`，占用释放后为 `completed`。`idle` 表示任务当前无排队、执行或清理占用。`latest_result` 只指向最近一个 completed Operation，失败不覆盖上次成功结果。Usage 未知不为零，`known_totals` 累加已知各轮并独立于分页。错误：`404 TASK_NOT_ACCESSIBLE`。
 
 ## 4. GET /api/aaas/v1/operations/{id}
 
@@ -155,7 +155,7 @@
 
 ## 5. GET /api/aaas/v1/tasks/{id}/events
 
-查询参数：`after`（不透明游标，省略从最早）、`limit`（1..200，默认 50）。Task 与 Events 共用同一分页常量。
+查询参数：`after`（十进制字符串游标，省略从最早）、`limit`（1..200，默认 50）。Task 与 Events 共用同一分页常量。
 
 响应 `200`：
 
@@ -181,11 +181,11 @@
 
 History 完整类型：`task.created`、`operation.accepted`、`operation.queued`、`operation.started`、`operation.progress`、`operation.completed`、`operation.failed`、`operation.canceled`、`task.canceled`、`task.cleanup_completed`、`context.committed`、`user.message`、`assistant.message`、`tool.call`、`tool.result`。后四类只存原始 History，不投影到公开接口。
 
-公开事件按类型绑定严格 payload：生命周期类为空对象；`operation.progress` 仅安全进度白名单；`operation.completed` 可含 `result`；`operation.failed` 含 `error.code`；`operation.canceled`/`task.canceled` 可含 `reason`；`context.committed` 含 `sequence`。公开事件不携带模型思考、工具原始参数、原始返回或凭据。错误：`404 TASK_NOT_ACCESSIBLE`。
+公开事件按类型绑定严格 payload：生命周期类为空对象；`operation.progress` 仅安全进度白名单；`operation.completed` 可含 `result`；`operation.failed` 含 `error.code`；`operation.canceled`/`task.canceled` 可含 `reason`；`context.committed` 含 `sequence`。公开事件不携带模型思考、工具原始参数、原始返回或凭据。增量读取可保存最后已处理的 `sequence`，即使本页已读完也可用于后续 `after`。错误：`404 TASK_NOT_ACCESSIBLE`。
 
 ## 6. POST /api/aaas/v1/tasks/{id}/cancel
 
-请求：`{ "reason": "<optional text>" }`。
+请求可省略，或传 `{ "reason": "<optional text>" }`。重复取消返回原取消时间及当前清理状态。
 
 响应 `200`：
 
@@ -231,9 +231,9 @@ History 完整类型：`task.created`、`operation.accepted`、`operation.queued
 
 修订竞争返回 `409 CAPABILITY_REVISION_CONFLICT`。旧 Run 的重放、历史查询和 Usage 继续按旧契约执行。管理读取记录审计，History 在摘要之外按需提供脱敏后的真实工具入参与结果；公开 Events 仍只提供安全结果投影。Operation 仍使用公开详情的安全结果投影。MCP 管理中心通过现有 `/api/control/v1/mcp-servers/{server_id}/sensitive-rules` 读取当前规则并发布新 Revision。
 
-Router Key 的 `capabilities.context_protocol_version` 可省略，默认 `refold-pi/v1`。管理员可选 `refold-pi/v2` 两行候选，或选 `handoff-only/v1` 关闭 Folding，继续使用 Handoff、历史恢复和预算。每个 Operation 在受理时冻结选项。
+Router Key 的 `capabilities.context_protocol_version` 可省略，默认 `refold-pi/v2`（ReFold + Handoff）。另可选择 `handoff-only/v1` 关闭 Folding，保留 Handoff、历史恢复和预算。新配置请求提交 `refold-pi/v1` 会被拒绝，存量 Key 的显式 V1 配置通过 0041 迁移为 V2。每个 Operation 在受理时冻结选项。已冻结的 V1 和原 hash 继续用于执行、查询及审计。
 
-## 错误码表（第一阶段定义）
+## 错误码表
 
 | 状态 | code | 含义 |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ Router Key 的 `capabilities.context_protocol_version` 可省略，默认 `refol
 | 429 | `QUEUE_FULL` | 等待队列已满，稍后可重新提交 |
 | 500 | `INTERNAL` | 操作失败，请检查服务状态或配置冲突 |
 
-静态 Schema/OpenAPI/错误码一致性由 `router-contracts.test.ts` 校验；实际可调用性、鉴权、调度与执行属于后续阶段验收。
+静态 Schema/OpenAPI/错误码一致性由 `router-contracts.test.ts` 校验；部署接口的实测记录见 [对外接入核查](./evidence/router-api-handoff-verification.md)。
 
 ## 管理端执行读取
 
