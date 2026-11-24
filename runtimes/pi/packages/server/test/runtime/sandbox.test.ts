@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,5 +159,118 @@ test.runIf(Boolean(runtimeDir))(
 		await new Promise((resolve) => setTimeout(resolve, 1_100));
 		const inspector = await sandbox(directory, "child-test");
 		expect(await bash(inspector, "test -z \"$(find . -name '*-survived' -print)\" && printf reaped")).toBe("reaped");
+	},
+);
+
+test.runIf(Boolean(runtimeDir))(
+	"real bwrap runs the pinned Python data stack and offline business fixtures",
+	async () => {
+		const directory = fixtureRoot();
+		const execution = await sandbox(directory, "dependencies", undefined, 30_000);
+		expect(execution.tool.description).toContain("pandas, numpy, openpyxl");
+		expect(execution.tool.description).toContain("do not pip/npm install");
+		const output = await bash(
+			execution,
+			String.raw`/usr/bin/python3 -s -P - <<'PY'
+import csv
+import json
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import openpyxl
+import yaml
+import docx
+from importlib.metadata import version
+from PIL import Image
+
+versions = {
+    name: version(name)
+    for name in ("numpy", "pandas", "openpyxl", "PyYAML", "python-docx", "matplotlib", "pillow")
+}
+
+with open("alarms.csv", "w", newline="") as handle:
+    writer = csv.writer(handle)
+    writer.writerow(["device", "ts", "severity"])
+    writer.writerows([
+        ["D1", "2026-11-20T01:00:00Z", "high"],
+        ["D2", "2026-11-20T01:05:00Z", "low"],
+        ["D1", "2026-11-20T02:00:00Z", "high"],
+        ["D1", "2026-11-20T03:00:00Z", "critical"],
+    ])
+with open("metrics.csv", "w", newline="") as handle:
+    writer = csv.writer(handle)
+    writer.writerow(["device", "ts", "cpu", "mem"])
+    writer.writerows([
+        ["D1", "2026-11-20T01:00:00Z", 71, 40],
+        ["D2", "2026-11-20T01:05:00Z", 30, 35],
+        ["D1", "2026-11-20T02:00:00Z", 95, 70],
+        ["D1", "2026-11-20T03:00:00Z", 99, 88],
+    ])
+
+alarms = pd.read_csv("alarms.csv", parse_dates=["ts"])
+metrics = pd.read_csv("metrics.csv", parse_dates=["ts"])
+merged = alarms.merge(metrics, on=["device", "ts"])
+anomalies = merged[(merged["ts"] >= "2026-11-20T02:00:00Z") & (merged["cpu"] > 90)]
+anomalies.to_csv("anomalies.csv", index=False)
+
+tickets = pd.DataFrame({"kind": ["network", "power", "network", "sensor"], "count": [4, 2, 3, 5]})
+summary = tickets.groupby("kind")["count"].sum()
+workbook = openpyxl.Workbook()
+sheet = workbook.active
+sheet.title = "tickets"
+sheet.append(["kind", "total"])
+for kind, total in summary.items():
+    sheet.append([kind, int(total)])
+workbook.save("tickets.xlsx")
+
+report = docx.Document()
+report.add_heading("Ticket report", 0)
+for kind, total in summary.items():
+    report.add_paragraph(str(kind) + ": " + str(int(total)))
+report.save("tickets.docx")
+
+plt.figure()
+summary.plot(kind="bar")
+plt.tight_layout()
+plt.savefig("tickets.png")
+plt.close("all")
+
+config = yaml.safe_load("device: D1\nthresholds:\n  cpu: 90\n  mem: 85\n")
+assert config["thresholds"]["cpu"] == 90
+assert int(np.mean([1, 2, 3])) == 2
+assert len(anomalies) == 2
+assert openpyxl.load_workbook("tickets.xlsx").active.max_row == 4
+assert len(docx.Document("tickets.docx").paragraphs) == 4
+with Image.open("tickets.png") as image:
+    assert image.format == "PNG"
+
+print(json.dumps({"versions": versions, "anomalies": len(anomalies)}))
+PY`,
+			30,
+		);
+		const jsonLine = output.split("\n").find((line) => line.trim().startsWith("{"));
+		const result = JSON.parse(jsonLine ?? "{}");
+		expect(result.versions).toMatchObject({
+			numpy: "2.1.3",
+			pandas: "2.2.3",
+			openpyxl: "3.1.5",
+			PyYAML: "6.0.2",
+			"python-docx": "1.1.2",
+			matplotlib: "3.9.4",
+			pillow: "10.2.0",
+		});
+		expect(result.anomalies).toBe(2);
+
+		const inventory = JSON.parse(readFileSync(join(runtimeDir!, "runtime.json"), "utf8"));
+		expect(inventory.packages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: "numpy", version: "2.1.3" }),
+				expect.objectContaining({ name: "pandas", version: "2.2.3" }),
+				expect.objectContaining({ name: "pillow", version: "10.2.0" }),
+			]),
+		);
 	},
 );

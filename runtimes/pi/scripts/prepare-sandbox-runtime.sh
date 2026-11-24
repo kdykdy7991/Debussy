@@ -25,6 +25,16 @@ for entry in "${python_distributions[@]}"; do
   cp -a "/usr/lib/python3/dist-packages/$entry" "$runtime/usr/lib/python3/dist-packages/"
 done
 
+# Install the pinned data/analysis dependencies into the same shared dist-packages
+# that bwrap exposes through PYTHONPATH. Pillow stays at the dpkg-provided 10.2.0.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+requirements="$script_dir/sandbox-requirements.txt"
+python_packages="$runtime/usr/lib/python3/dist-packages"
+pip_index=${PI_SANDBOX_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+"$python" -m pip install \
+  --no-deps --ignore-installed --disable-pip-version-check \
+  --index-url "$pip_index" --target "$python_packages" -r "$requirements"
+
 # Preserve dynamic loader paths while copying only dependencies of the installed files.
 find "$runtime/usr" -type f \( -perm /111 -o -name '*.so*' \) -print0 |
   while IFS= read -r -d '' image; do
@@ -47,4 +57,62 @@ find "$runtime/usr" -type f \( -perm /111 -o -name '*.so*' \) -print0 |
   dpkg-query -W bash coreutils python3.12-minimal python3.12 libpython3.12-stdlib python3-pil bubblewrap
   printf 'node sha256\t%s\n' "$(sha256sum "$runtime/usr/bin/node" | cut -d ' ' -f 1)"
   printf 'python distribution entry\t%s\n' "${python_distributions[@]}"
+  printf 'requirements sha256\t%s\n' "$(sha256sum "$requirements" | cut -d ' ' -f 1)"
 } > "$runtime/pi-runtime-manifest"
+
+# Generate the environment inventory from the distributions actually installed in the runtime.
+PYTHONPATH="$python_packages" "$python" - "$runtime" "$requirements" "$node" "$BASH_VERSION" <<'PY'
+import hashlib
+import json
+import platform
+import subprocess
+import sys
+from datetime import datetime, timezone
+from importlib.metadata import distributions
+from pathlib import Path
+
+runtime = Path(sys.argv[1])
+requirements = Path(sys.argv[2])
+node = sys.argv[3]
+bash_version = sys.argv[4]
+site_prefix = str(runtime / "usr" / "lib" / "python3" / "dist-packages")
+
+packages = []
+installed = {}
+for dist in distributions():
+    name = dist.metadata["Name"]
+    if not name or not dist.version or not str(dist.locate_file("")).startswith(site_prefix):
+        continue
+    packages.append({"name": name, "version": dist.version, "location": "/usr/lib/python3/dist-packages"})
+    installed[name.casefold().replace("_", "-")] = dist.version
+
+expected = {}
+for line in requirements.read_text().splitlines():
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    name, version = (item.strip() for item in line.split("==", 1))
+    expected[name.casefold().replace("_", "-")] = version
+
+mismatch = {
+    name: {"expected": version, "installed": installed.get(name)}
+    for name, version in expected.items()
+    if installed.get(name) != version
+}
+if mismatch:
+    raise SystemExit(f"Installed dependency versions do not match the pinned list: {mismatch}")
+
+inventory = {
+    "id": "pi-sandbox-runtime",
+    "schemaVersion": 1,
+    "os": platform.freedesktop_os_release().get("PRETTY_NAME", platform.platform()),
+    "arch": platform.machine(),
+    "python": platform.python_version(),
+    "node": subprocess.check_output([node, "--version"], text=True).strip(),
+    "bash": bash_version,
+    "requirementsSha256": hashlib.sha256(requirements.read_bytes()).hexdigest(),
+    "preparedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    "packages": sorted(packages, key=lambda package: package["name"].casefold()),
+}
+(runtime / "runtime.json").write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n")
+PY

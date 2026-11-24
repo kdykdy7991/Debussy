@@ -2,12 +2,14 @@
 
 ## 准备
 
-当前脚本支持 Ubuntu 24.04 Linux 上的 Python 3.12.3、Node v22.23.2 和 Pillow 10.2.0。准备机需要预装 Bash、coreutils、findutils、grep、sed、awk、Python、`python3-pil`、Node 与 bwrap。节点须允许 bwrap 建立用户、PID 和网络命名空间。
+当前脚本支持 Ubuntu 24.04 Linux 上的 Python 3.12.3、Node v22.23.2 和 Pillow 10.2.0，并预装固定版本的 pandas 2.2.3、numpy 2.1.3、openpyxl 3.1.5、PyYAML 6.0.2、python-docx 1.1.2、matplotlib 3.9.4 及其间接依赖。准备机需要预装 Bash、coreutils、findutils、grep、sed、awk、Python、`python3-pil`、Node 与 bwrap，并允许 pip 联网下载。节点须允许 bwrap 建立用户、PID 和网络命名空间。
 
 - Python 由 Ubuntu APT/dpkg 提供，来源是 `python3.12-minimal` 的 `/usr/bin/python3.12` 和 `/usr/lib/python3.12` 标准库。脚本将解释器复制到运行根的 `usr/bin/python3`，另建 `python` 链接。Task 执行的是挂载后的 `/usr/bin/python3`，其标准库和依赖与平台服务自身环境分开。
-- Pillow 由准备机上的 Ubuntu 软件包 `python3-pil` 提供（部署方可用 `apt-get install python3-pil=<固定的软件包版本>` 安装）。脚本从准备机的 `/usr/lib/python3/dist-packages` 复制 `PIL` 和版本元数据。Sandbox 的 `PYTHONPATH` 指向同名路径，当前依赖位于该 `dist-packages`。准备脚本未使用 uv 或 pip。
+- Pillow 由准备机上的 Ubuntu 软件包 `python3-pil` 提供（部署方可用 `apt-get install python3-pil=<固定的软件包版本>` 安装）。脚本从准备机的 `/usr/lib/python3/dist-packages` 复制 `PIL` 和版本元数据，保持 10.2.0 不升级。Sandbox 的 `PYTHONPATH` 指向同名路径。
+- 六个核心依赖及其间接依赖由 `runtimes/pi/scripts/sandbox-requirements.txt` 以 `==` 固定版本；脚本用 `pip install --no-deps --target <runtime>/usr/lib/python3/dist-packages` 安装到共享运行根，不使用 uv，也不会升级 Pillow。pip 源默认使用清华镜像，可用 `PI_SANDBOX_PIP_INDEX_URL` 覆盖。
 - Node.js 由部署方预装，脚本接收该二进制的绝对路径并复制到运行根的 `usr/bin/node`。脚本也从准备机复制选定的系统命令和必要的动态库。
-- 保留同架构 Ubuntu 软件包快照、所用 Node 二进制及脚本生成的 `pi-runtime-manifest`。清单记录关键软件包版本、复制的 Python 分发包目录及 Node SHA-256。准备机软件包快照用于复现传递依赖和共享库。
+- 保留同架构 Ubuntu 软件包快照、所用 Node 二进制及脚本生成的 `pi-runtime-manifest`。清单记录关键软件包版本、复制的 Python 分发包目录、Node SHA-256 及 requirements 文件 SHA-256。准备机软件包快照用于复现共享库。
+- 准备完成后脚本从实际分发包元数据生成 `<runtime>/runtime.json`，记录标识、操作系统与架构、Python/Node/Bash 版本、全部包及版本、依赖清单 SHA-256 与准备时间；生成前校验实际版本与清单一致。管理端「Sandbox 环境」仍通过 bwrap 动态探测真实运行环境，两者对应同一批已安装包。
 
 ```bash
 # 从仓库根目录运行。runtime 参数须指向新目录。
@@ -19,7 +21,7 @@ export PI_SANDBOX_WORKSPACE_DIR="/absolute/private/router-workspaces"
 
 让 Pi Web 服务进程继承这两个环境变量并应用数据库迁移至 0037。运行根由部署方维护，服务用户可读，Task 统一只读挂载在 `/`。工作区根归服务用户所有且权限为 0700。先验证同一服务身份的 bwrap 能力，再在现有 Key 配置勾选「允许 Bash（Linux Sandbox）」。同一 Key 的 MCP 白名单独立，不能同时授权一个名叫 `bash` 的 MCP 工具。缺少可用隔离环境时，授权 Operation 会失败。
 
-更新 Python 依赖时，在准备机的软件包快照中固定版本及其传递依赖，在脚本的 `python_distributions` 列表里登记模块和对应的 `.dist-info` 或 `.egg-info`，将新增的软件包加入 manifest 的 `dpkg-query` 清单。修改 Pillow、Python 或 Node 版本时同步更新脚本的版本检查。构建新的目录，在隔离环境验证解释器和依赖导入后，切换服务的 `PI_SANDBOX_RUNTIME_DIR`。让旧服务和在用 bwrap 进程结束后再回收旧目录。同一 Task 工作区可随新运行根继续使用。运行期间各 Task 共享离线依赖，网络和公共依赖写入由现有 Sandbox 隔离。
+更新 Python 依赖时，先在 `sandbox-requirements.txt` 固定六个核心依赖及其传递依赖版本，并按需更新脚本中的 Pillow、Python、Node 版本检查；Pillow 仍由 dpkg 提供，在 `python_distributions` 中保持不变。构建新的目录，脚本会在安装后校验实际版本与清单一致并生成 `runtime.json`；在隔离环境验证解释器和依赖导入后，切换服务的 `PI_SANDBOX_RUNTIME_DIR`。让旧服务和在用 bwrap 进程结束后再回收旧目录。同一 Task 工作区可随新运行根继续使用。运行期间各 Task 共享离线依赖，网络和公共依赖写入由现有 Sandbox 隔离。
 
 ## 管理端
 

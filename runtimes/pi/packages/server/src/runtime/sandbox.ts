@@ -254,12 +254,26 @@ export async function openSandbox(
 		operations,
 		exposeSessionEnvironment: false,
 	});
+	const corePackages = ["Pillow", "pandas", "numpy", "openpyxl", "PyYAML", "python-docx", "matplotlib"] as const;
+	let installed: Set<string> | undefined;
+	try {
+		const inventory = JSON.parse(await readFile(join(runtime, "runtime.json"), "utf8")) as {
+			packages?: { name: string }[];
+		};
+		if (Array.isArray(inventory.packages)) {
+			installed = new Set(inventory.packages.map((pkg) => pkg.name.toLowerCase()));
+		}
+	} catch {
+		// Older runtimes without an inventory fall back to the known core package set.
+	}
+	const available = corePackages.filter((name) => !installed || installed.has(name.toLowerCase()));
+	const packageList = available.length > 0 ? available.join(", ") : "the Python standard library";
+	const description = `Run Bash in the isolated Task workspace (/workspace). Python, Node.js and Bash are provided. Python has these preinstalled libraries: ${packageList}. Use them for data analysis, file I/O and Excel/Word/PNG chart reports (matplotlib renders with the Agg backend). The runtime is fixed and read-only; do not pip/npm install packages during a task. If a library is missing, prefer the standard library or an installed alternative, otherwise state that the task cannot be completed. Network is unavailable. Files under /workspace are available to later Operations of this Task.`;
 	return {
 		tool: defineTool({
 			...definition,
 			executionMode: "sequential",
-			description:
-				"Run Bash in the isolated Task workspace (/workspace). Python 3, Node.js and Pillow are preinstalled. Network and package installation are unavailable. Files under /workspace are available to later Operations of this Task.",
+			description,
 		}),
 		get failure() {
 			return failure;
