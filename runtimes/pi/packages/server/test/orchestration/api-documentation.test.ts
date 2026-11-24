@@ -204,6 +204,9 @@ describe("Agent task API documentation", () => {
 		expect(aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/{key_id}/configuration"].put.security).toEqual([
 			{ AdminBearer: [] },
 		]);
+		const routerKey = aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/{key_id}/router"];
+		expect(routerKey.put.requestBody.content["application/json"].schema.properties.capabilities.properties.context_protocol_version)
+			.toEqual({ type: "string", enum: ["refold-pi/v2", "handoff-only/v1"], default: "refold-pi/v2" });
 		expect(aaasApiKeyOpenApi.components.securitySchemes.AdminBearer).toBeDefined();
 		expect(aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/router-executions"].get.security).toEqual([
 			{ AdminBearer: [] },

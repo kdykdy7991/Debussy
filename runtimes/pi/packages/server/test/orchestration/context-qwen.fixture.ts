@@ -177,7 +177,7 @@ export function qwenRequestSummary(context: Context, response: AssistantMessage 
 	};
 }
 
-type WireMessage = {
+export type WireMessage = {
 	role: string;
 	content?: unknown;
 	tool_call_id?: string;
@@ -207,7 +207,7 @@ function summarizeWireMessages(messages: WireMessage[]) {
 	});
 }
 
-export async function observeQwenWire(upstream: URL, captureShape = false, captureMessages = false) {
+export async function observeQwenWire(upstream: URL, captureShape = false, captureMessages = false, performanceRun = false) {
 	if (
 		upstream.protocol !== "http:" ||
 		upstream.hostname !== "127.0.0.1" ||
@@ -215,7 +215,11 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 	) {
 		throw new Error("Node 8 uses the documented loopback vLLM /v1 endpoint");
 	}
+	let cacheSalt: string | undefined;
+	const requests: string[] = [];
 	const calls: {
+		elapsedMs?: number;
+		firstDeltaMs?: number;
 		temperature?: number;
 		topP?: number;
 		topK?: number;
@@ -236,7 +240,7 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 			prompt_tokens?: number;
 			completion_tokens?: number;
 			total_tokens?: number;
-			prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+			prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number; created_cache_tokens?: number };
 		};
 	}[] = [];
 	const server = createServer(async (req, res) => {
@@ -246,7 +250,7 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 		}
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) chunks.push(chunk);
-		const body = Buffer.concat(chunks);
+		let body = Buffer.concat(chunks);
 		const raw = JSON.parse(body.toString()) as {
 			model?: string;
 			tools?: unknown[];
@@ -281,6 +285,11 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 			} : {}),
 			...(captureMessages && { messages: summarizeWireMessages(raw.messages ?? []) }),
 		};
+		if (performanceRun) {
+			requests.push(body.toString());
+			body = Buffer.from(JSON.stringify({ ...raw, cache_salt: cacheSalt }));
+		}
+		const started = performance.now();
 		const toolIndexes = new Set<number>();
 		calls.push(observed);
 		const send = request(
@@ -318,6 +327,10 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 							if (observed.sse) {
 								observed.responseId ??= decoded.id;
 								for (const { delta, finish_reason } of decoded.choices ?? []) {
+									if (performanceRun && observed.firstDeltaMs === undefined &&
+										(delta?.content || delta?.reasoning || delta?.reasoning_content || delta?.reasoning_text || delta?.tool_calls?.length)) {
+										observed.firstDeltaMs = performance.now() - started;
+									}
 									observed.sse.content ||= typeof delta?.content === "string";
 									observed.sse.nonempty ||= Boolean(delta?.content?.trim());
 									observed.sse.reasoning ||= Boolean(delta?.reasoning || delta?.reasoning_content || delta?.reasoning_text);
@@ -332,6 +345,7 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 					}
 					tail = (tail + chunk).split("\n").at(-1) ?? "";
 				});
+				response.on("end", () => { if (performanceRun) observed.elapsedMs = performance.now() - started; });
 				response.on("error", () => res.destroy());
 				response.pipe(res);
 			},
@@ -349,6 +363,8 @@ export async function observeQwenWire(upstream: URL, captureShape = false, captu
 	return {
 		url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
 		calls,
+		requests,
+		setCacheSalt: (salt: string) => { cacheSalt = salt; },
 		close: async () => new Promise<void>((resolve) => server.close(() => resolve())),
 	};
 }

@@ -48,7 +48,7 @@ import {
 } from "./router-contracts.ts";
 import { OrchestrationError } from "./contracts.ts";
 import { completeOperationHandoff, prepareOperationHandoff, readHandoffSources } from "./context-handoff.ts";
-import { assistantText, HANDOFF_ONLY_VERSION, projectBusinessText, REFOLD_PROTOCOL_VERSION } from "./context-folding/fold-protocol.ts";
+import { assistantText, DEFAULT_CONTEXT_PROTOCOL_VERSION, HANDOFF_ONLY_VERSION, projectBusinessText } from "./context-folding/fold-protocol.ts";
 import { type HistoryRef, readCommittedHistory } from "./context-folding/history-ref.ts";
 import { jsonRecord, MAX_RESTORE_BYTES, RESTORE_HISTORY_TOOL } from "./context-folding/recovery-content.ts";
 import { WorkCredentialBox } from "./credentials.ts";
@@ -631,7 +631,7 @@ export class RouterRuntime {
 			throw failure(403, "CAPABILITY_UNAVAILABLE", "业务工具名称与平台保留工具冲突");
 		}
 		return buildRouterCapabilitySnapshot({
-			keyId: principal.keyId, effective, contextProtocolVersion: effective.contextProtocolVersion ?? REFOLD_PROTOCOL_VERSION,
+			keyId: principal.keyId, effective, contextProtocolVersion: effective.contextProtocolVersion ?? DEFAULT_CONTEXT_PROTOCOL_VERSION,
 		});
 	}
 

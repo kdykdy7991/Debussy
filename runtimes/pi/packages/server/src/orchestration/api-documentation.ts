@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { HttpRequestHandler } from "../types.ts";
 import { jsonBody } from "../web/http-shared.ts";
+import { CONFIGURABLE_CONTEXT_PROTOCOL_VERSIONS, DEFAULT_CONTEXT_PROTOCOL_VERSION } from "./context-folding/fold-protocol.ts";
 import { routerOpenApi } from "./router-api-documentation.ts";
 import { routerDeveloperPage, routerDeveloperScript, routerDeveloperStyles } from "./router-developer-page.ts";
 
@@ -335,7 +336,8 @@ export const aaasApiKeyOpenApi = {
 			get: { security: [{ AdminBearer: [] }], operationId: "getRouterKeyCapabilities", summary: "读取 Key 直接能力和修订", responses: { "200": { description: "能力与切换状态" }, ...errors } },
 			put: { security: [{ AdminBearer: [] }], operationId: "saveRouterKeyCapabilities", summary: "保存 Key 直接能力",
 				requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["expected_revision", "capabilities"], properties: {
-					expected_revision: { type: "integer", minimum: 0 }, capabilities: { type: "object", required: ["model", "mcp_servers", "skills", "execution_policy"], description: "冻结模型、MCP Revision 与工具、Skill Revision 及策略" },
+					expected_revision: { type: "integer", minimum: 0 }, capabilities: { type: "object", required: ["model", "mcp_servers", "skills", "execution_policy"], description: "冻结模型、MCP Revision 与工具、Skill Revision 及策略",
+						properties: { context_protocol_version: { type: "string", enum: CONFIGURABLE_CONTEXT_PROTOCOL_VERSIONS, default: DEFAULT_CONTEXT_PROTOCOL_VERSION } } },
 				} } } } }, responses: { "200": { description: "返回新修订" }, ...errors } },
 			patch: { security: [{ AdminBearer: [] }], operationId: "switchRouterKeyScope", summary: "切换或回退单个 Key 的旧入口资格",
 				requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["expected_revision", "action"], properties: {

@@ -173,8 +173,7 @@ test("advanced JSON validates the API shape and key ordering does not mark a dra
 	expect(sameKeyConfiguration(saved, { ...saved, execution_policy: { ...saved.execution_policy, max_pending_operations: 3 } })).toBe(false);
 	expect(sameKeyConfiguration(saved, { ...saved, local_tools: [] })).toBe(true);
 	expect(sameKeyConfiguration(saved, { ...saved, local_tools: ["bash"] })).toBe(false);
-	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "refold-pi/v1" })).toBe(true);
-	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "refold-pi/v2" })).toBe(false);
+	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "refold-pi/v2" })).toBe(true);
 	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "handoff-only/v1" })).toBe(false);
 	expect(readModelParameters({}, {}, "[]").error).toContain("JSON 对象");
 	expect(readModelParameters({}, {}, '{"topP":{"nested":1}}').error).toContain("布尔值");

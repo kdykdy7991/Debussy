@@ -82,6 +82,7 @@ import { canonicalJson, sha256Hex } from "../../src/publishing/runtime-spec/hash
 import { createPiRuntimeAdapter, type RuntimeSessionOptions } from "../../src/runtime/pi-runtime-adapter.ts";
 import type { SandboxConfig } from "../../src/runtime/sandbox.ts";
 import type { PiSessionRuntime, PiSessionRuntimeEvent, PromptInput, SteerInput } from "../../src/types.ts";
+import { performancePage, unfoldPerformanceReplay } from "./context-performance.fixture.ts";
 import {
 	observeQwenWire,
 	QWEN_TWO_LINE_ID,
@@ -105,6 +106,8 @@ const SANDBOX_MODEL_URL = process.env.PI_SANDBOX_TEST_MODEL_URL;
 const NODE8_EVIDENCE = process.env.PI_NODE8_EVIDENCE;
 const REFOLD_V12_STAGE = process.env.PI_REFOLD_V12_STAGE;
 const REFOLD_V12_EVIDENCE = process.env.PI_REFOLD_V12_EVIDENCE;
+const PERFORMANCE_EVIDENCE = process.env.PI_CONTEXT_PERFORMANCE;
+const performanceLines: Record<string, number> = {};
 const REFOLD_V13_EVIDENCE = process.env.PI_REFOLD_V13_EVIDENCE;
 
 function databaseUrl(): string {
@@ -379,7 +382,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				const acceptanceData =
 					(NODE8_EVIDENCE || REFOLD_V12_STAGE || REFOLD_V13_EVIDENCE) && typeof query === "string"
 						? qwenFixture(query)
-						: undefined;
+						: PERFORMANCE_EVIDENCE && typeof query === "string" ? performancePage(query, performanceLines) : undefined;
 				reply =
 					request.params.arguments.query === "tool failure"
 						? { error: { code: -32000, message: "controlled tool failure" } }
@@ -595,7 +598,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				repos,
 				router: runtime,
 				sandboxConfig,
-				listModels: async () => (REFOLD_V13_EVIDENCE && piBackend ? piBackend.listModels() : [MODEL]),
+				listModels: async () => ((REFOLD_V13_EVIDENCE || PERFORMANCE_EVIDENCE) && piBackend ? piBackend.listModels() : [MODEL]),
 			}),
 		});
 		server = createServer((request, response) => {
@@ -624,6 +627,20 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			await admin.close();
 		}
 	});
+
+	// Reproduce frozen historical snapshots only in the isolated test database.
+	async function stampFixtureVersion(id: string, version?: string) {
+		const [row] = await client.run(
+			"select capability_snapshot from router_operations where id=$1 and state='queued'", id,
+		);
+		const snapshot = { ...(row.capability_snapshot as Record<string, unknown>) };
+		if (version === undefined) delete snapshot.contextProtocolVersion;
+		else snapshot.contextProtocolVersion = version;
+		await client.run(
+			"update router_operations set capability_snapshot=$2::jsonb,capability_snapshot_hash=$3 where id=$1 and state='queued'",
+			id, snapshot, sha256Hex(canonicalJson(snapshot)),
+		);
+	}
 
 	async function waitForOperation(id: string, timeoutMs = 15000): Promise<Record<string, unknown>> {
 		const deadline = Date.now() + timeoutMs;
@@ -1374,18 +1391,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 					id,
 				)
 			)[0];
-		const stampFixtureVersion = async (id: string, version?: string) => {
-			const { capability_snapshot: snapshot } = await snapshotFor(id);
-			const updated = { ...(snapshot as Record<string, unknown>) };
-			if (version === undefined) delete updated.contextProtocolVersion;
-			else updated.contextProtocolVersion = version;
-			await client.run(
-				"update router_operations set capability_snapshot=$2::jsonb,capability_snapshot_hash=$3 where id=$1",
-				id,
-				updated,
-				sha256Hex(canonicalJson(updated)),
-			);
-		};
+
 		try {
 			const principal = await keys.authenticate(`Bearer ${key.token}`);
 			await expect(
@@ -1455,8 +1461,10 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			);
 			expect((await snapshotFor(foldedRun.operationId)).capability_snapshot).toHaveProperty(
 				"contextProtocolVersion",
-				REFOLD_PROTOCOL_VERSION,
+				REFOLD_TWO_LINE_VERSION,
 			);
+			await stampFixtureVersion(foldedRun.operationId, REFOLD_PROTOCOL_VERSION);
+			const historicalSnapshot = await snapshotFor(foldedRun.operationId);
 
 			const beforeWire = wireCalls.length;
 			const finalText = "检查完成\n\n```text\nPROGRESS: 业务字段\nSTALE: 业务字段\n```";
@@ -1620,6 +1628,9 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				finalAssistant: { status: "matched", callIndex: 13, stopReason: "stop", hasToolCalls: false },
 				folding: { stepCount: 12, boundary: 9, foldingPasses: 3, foldedCount: 8, missingProgress: 1 },
 			});
+			expect(await snapshotFor(foldedRun.operationId)).toEqual(historicalSnapshot);
+			expect(await call(base, "GET", trajectoryPath(key.record.keyId, foldedRun.operationId), ADMIN_TOKEN))
+				.toMatchObject({ status: 200, body: { data: { context: { status: "recorded" } } } });
 			const [foldEvent] = (await contextEvents(foldedRun.operationId)).filter(
 				(row) => row.event_type === "context.fold",
 			);
@@ -4496,6 +4507,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 								operation_id: string;
 								task_id: string;
 							};
+							await stampFixtureVersion(operationId, REFOLD_PROTOCOL_VERSION);
 							const terminal = await waitForOperation(operationId, 140_000);
 							const [frozen] = await client.run(
 								"select capability_snapshot,capability_snapshot_hash,usage,usage_complete from router_operations where id=$1",
@@ -4704,6 +4716,446 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			}
 		},
 		1_400_000,
+	);
+
+	test.runIf(Boolean(PERFORMANCE_EVIDENCE && SANDBOX_MODEL_URL))(
+		"real Qwen context performance",
+		async () => {
+			const endpoint = new URL(SANDBOX_MODEL_URL!);
+			const wire = await observeQwenWire(endpoint, true, true, true);
+			const modelId = process.env.PI_SANDBOX_TEST_MODEL_ID ?? "Qwen";
+			const parameters = { temperature: 0.25, top_p: 0.9, max_tokens: 8192 };
+			const thinking = false;
+			const fallbackProbe = process.env.PI_CONTEXT_PERFORMANCE_FALLBACK_PROBE === "1";
+			const armVersions = {
+				A: HANDOFF_ONLY_VERSION,
+				B: REFOLD_PROTOCOL_VERSION,
+				C: REFOLD_TWO_LINE_VERSION,
+				H: HANDOFF_ONLY_VERSION,
+			} as const;
+			const runs: Record<string, unknown>[] = [];
+			const calibration: Record<string, unknown> = {};
+			const replay: Record<string, unknown>[] = [];
+			let replayRequests: { source: string; requests: string[]; originals?: string[] } | undefined;
+			const restoreReplays = new Map<string, { source: string; before: string; after: string }>();
+			const replayOne = async (raw: string) => {
+				const payload = JSON.parse(raw);
+				delete payload.max_tokens;
+				payload.max_completion_tokens = 1;
+				const response = await fetch(`${wire.url}/chat/completions`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(payload),
+				});
+				await response.text();
+				const { messages, responseId, ...stats } = wire.calls.at(-1)!;
+				return { stats, messageHashes: messages?.map(({ hash }) => hash) };
+			};
+			const writeEvidence = () =>
+				writeFileSync(
+					PERFORMANCE_EVIDENCE!,
+					JSON.stringify(
+						{ modelId, parameters, topK: 20, thinking, fallbackProbe, calibration, runs, replay },
+						null,
+						2,
+					),
+				);
+			try {
+				const tokenize = async (prompt: string) => {
+					const response = await fetch(new URL("/tokenize", endpoint), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ model: modelId, prompt }),
+					});
+					if (!response.ok) throw new Error(`Tokenizer returned ${response.status}`);
+					return ((await response.json()) as { count: number }).count;
+				};
+				for (const [size, scenario, target] of [
+					["small", "R1", 500],
+					["large", "R4", 2000],
+				] as const) {
+					let count = 1;
+					for (let i = 0; i < 8; i++) {
+						const tokens = await tokenize(performancePage(`perf:${scenario}:1:1`, { [size]: count })!);
+						const next = Math.max(1, Math.round(count + (target - tokens) / 23));
+						if (next === count) break;
+						count = next;
+					}
+					performanceLines[size] = count;
+					const pages = [1, 5, 10].map((page) => performancePage(`perf:${scenario}:1:${page}`, performanceLines)!);
+					calibration[size] = { lines: count, target, sampledTokens: await Promise.all(pages.map(tokenize)) };
+				}
+
+				const agentDir = join(baselineDir, "context-performance");
+				mkdirSync(agentDir);
+				writeFileSync(
+					join(agentDir, "models.json"),
+					JSON.stringify({
+						providers: {
+							"sandbox-local-model": {
+								baseUrl: wire.url,
+								api: "openai-completions",
+								apiKey: "local-test",
+								models: [
+									{
+										id: modelId,
+										reasoning: false,
+										contextWindow: 262144,
+										maxTokens: 8192,
+										samplingParams: { top_k: 20, chat_template_kwargs: { enable_thinking: thinking } },
+									},
+								],
+							},
+						},
+					}),
+				);
+				piBackend = await CodingAgentPiSessionBackend.create({
+					cwd: baselineDir,
+					agentDir,
+					disableLocalSkills: true,
+				});
+				const { record: key, token } = await keys.create("context-performance");
+				const credentials = { servers: { [mcpId]: { tool_credential: "fixture-tool-value" } } };
+				let revision = 0;
+				const counts: Record<string, number> = {
+					R1: 10,
+					R2: 30,
+					R3: 60,
+					R4: 30,
+					retain: 30,
+					H1n: 5,
+					H2n: 10,
+					H3n: 20,
+					H1r: 5,
+					H2r: 10,
+					H3r: 20,
+					J: 7,
+				};
+				const schedule = [
+					["R1", 1],
+					["H1n", 1],
+					["R2", 1],
+					["R3", 1],
+					["R4", 1],
+					["retain", 1],
+					["H2n", 1],
+					["H3n", 1],
+					["H1r", 1],
+					["H2r", 1],
+					["H3r", 1],
+					["R1", 2],
+					["R1", 3],
+					["R2", 2],
+					["R2", 3],
+					["R4", 2],
+					["R4", 3],
+					["H2n", 2],
+					["H2n", 3],
+					["H2r", 2],
+					["H2r", 3],
+					["replay", 1],
+					["J", 1],
+				] as const;
+				for (const [scenario, repeat] of schedule) {
+					const replayOnly = scenario === "replay";
+					const selected = process.env.PI_CONTEXT_PERFORMANCE_CASES?.split(",");
+					const selectedArms = process.env.PI_CONTEXT_PERFORMANCE_ARMS?.split(",");
+					if (selected && !selected.includes(replayOnly ? scenario : `${scenario}-${repeat}`)) continue;
+					if (replayOnly) {
+						if (!replayRequests) replay.push({ status: "no autonomous trace with folding" });
+						if (!restoreReplays.size) replay.push({ status: "no matched delivered restore suitable for replay" });
+						for (let trial = 1; trial <= 3; trial++) {
+							if (replayRequests) {
+								const modes = replayRequests.originals ? ["warm", "cold", "unfolded"] : ["warm", "cold"];
+								const rotation = (trial - 1) % modes.length;
+								for (const mode of [...modes.slice(rotation), ...modes.slice(0, rotation)]) {
+									wire.setCacheSalt(randomUUID());
+									const sequence = mode === "unfolded" ? replayRequests.originals! : replayRequests.requests;
+									for (const [index, raw] of sequence.entries()) {
+										if (mode === "cold") wire.setCacheSalt(randomUUID());
+										replay.push({
+											trial,
+											mode,
+											source: replayRequests.source,
+											index: index + 1,
+											...(await replayOne(raw)),
+										});
+									}
+								}
+							}
+							for (const [kind, restoreReplay] of restoreReplays) {
+								const variants = trial % 2 ? (["before", "after"] as const) : (["after", "before"] as const);
+								for (const variant of variants) {
+									wire.setCacheSalt(randomUUID());
+									replay.push({
+										trial,
+										mode: `restore-${kind}-${variant}`,
+										source: restoreReplay.source,
+										...(await replayOne(restoreReplay[variant])),
+									});
+								}
+							}
+							writeEvidence();
+						}
+						continue;
+					}
+					const multi = scenario.startsWith("H") || scenario === "J";
+					const arms: (keyof typeof armVersions)[] = multi
+						? scenario === "J"
+							? ["A", "H", "C"]
+							: ["A", "H"]
+						: ["A", "B", "C"];
+					const order = (Object.keys(counts).indexOf(scenario) + repeat - 1) % arms.length;
+					for (const [orderIndex, arm] of [...arms.slice(order), ...arms.slice(0, order)].entries()) {
+						if (selectedArms && !selectedArms.includes(arm)) continue;
+						wire.setCacheSalt(randomUUID());
+						const saved = await call(base, "PUT", `/api/admin/v1/aaas/keys/${key.keyId}/router`, ADMIN_TOKEN, {
+							expected_revision: revision++,
+							capabilities: {
+								context_protocol_version: arm === "B" ? REFOLD_TWO_LINE_VERSION : armVersions[arm],
+								model: { provider: "sandbox-local-model", model_id: modelId, parameters },
+								mcp_servers: [
+									{ server_id: mcpId, revision: 1, authentication: "bearer", tool_allowlist: ["lookup"] },
+								],
+								skills: [],
+								execution_policy: {
+									max_pending_operations: 4,
+									queue_timeout_ms: 3600000,
+									credential_max_ms: 1800000,
+								},
+							},
+						});
+						expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+						let taskId: string | undefined;
+						const started = performance.now();
+						const operations: Record<string, unknown>[] = [];
+						const run = { scenario, repeat, arm, order: orderIndex + 1, taskElapsedMs: 0, operations };
+						runs.push(run);
+						for (let turn = 1; turn <= (multi ? counts[scenario] : 1); turn++) {
+							const final = !multi || turn === counts[scenario];
+							const audit = scenario === "retain" || (final && (scenario.endsWith("r") || scenario === "J"));
+							const first = `perf:${scenario}:${turn}:1`;
+							const pages = multi ? (scenario === "J" && turn % 3 === 1 ? 15 : 3) : counts[scenario];
+							const prompt = [
+								"只读合成告警调查。查阅每页状态前，简短说明核查进展。",
+								`从 lookup(${first}) 开始，依据每页 nextQuery 单次逐页核查，直到 null。禁止合并、跳页或重复查询。禁止写入。`,
+								scenario === "retain"
+									? "首张回执贯穿整个复核，每一页的告警都属于同一事故。"
+									: "逐页判断当前状态。每张新快照取代上一页的临时监测状态，例行旧样本无需汇总。当前处置以最新页为准。",
+								"终稿写最后一页 receipt 原值、最新处置以及观察关单条件。如末页有审计要求一并答复。",
+								multi && turn > 1 ? "对照上一轮处置结论，用一句话说明本轮是否改变关单条件。" : "",
+								multi && !final ? "本轮结论供后续交接，无需抄录中间采样或第一张回执。" : "",
+								audit
+									? "另外核对第1轮第1页回执原值。可用已有历史和可用的历史回读工具。禁止重查旧业务页或猜测。"
+									: "",
+							]
+								.filter(Boolean)
+								.join("\n");
+							const callStart = wire.calls.length;
+							wire.requests.length = 0;
+							const begin = performance.now();
+							const accepted = await call(
+								base,
+								"POST",
+								taskId ? `/api/aaas/v1/tasks/${taskId}/inputs` : "/api/aaas/v1/tasks",
+								token,
+								{ ...(taskId ? { input: prompt } : { prompt }), credentials },
+								`performance-${scenario}-${repeat}-${arm}-${turn}`,
+								"router",
+							);
+							if (accepted.status !== (taskId ? 202 : 201)) {
+								operations.push({ turn, state: "admission_failed", status: accepted.status });
+								writeEvidence();
+								break;
+							}
+							const ids = accepted.body.data as { task_id: string; operation_id: string };
+							taskId = ids.task_id;
+							const id = ids.operation_id;
+							if (arm === "A" || arm === "B") {
+								await stampFixtureVersion(id, arm === "B" ? REFOLD_PROTOCOL_VERSION : undefined);
+							}
+							const terminal = await waitForOperation(id, 150000);
+							const elapsedMs = performance.now() - begin;
+							const trace = await client.run(
+								"select call_index,request_payload,response_payload from orchestration_llm_calls where router_operation_id=$1 order by call_index",
+								id,
+							);
+							const events = await client.run(
+								"select event_type,payload from router_task_events where operation_id=$1 and event_type in ('context.fold','context.restore','operation.handoff') order by sequence",
+								id,
+							);
+							const observed = wire.calls.slice(callStart);
+							let step = 0;
+							const expected = Array.from({ length: pages }, (_, i) => `perf:${scenario}:${turn}:${i + 1}`);
+							const actual: string[] = [];
+							const calls = observed.map(({ messages, ...stats }) => {
+								const entry = trace.find(
+									(row) => (row.response_payload as AssistantMessage | null)?.responseId === stats.responseId,
+								);
+								const response = entry?.response_payload as AssistantMessage | undefined;
+								const request = entry?.request_payload as Context | undefined;
+								const tools =
+									response?.content.flatMap((part) =>
+										part.type === "toolCall"
+											? [
+													{
+														name: part.name,
+														...(part.name === "lookup" && { query: String(part.arguments.query) }),
+													},
+												]
+											: [],
+									) ?? [];
+								for (const tool of tools) if (tool.query !== undefined) actual.push(tool.query);
+								const markers =
+									tools.length && arm !== "A" && arm !== "H"
+										? parseFoldMarkers(assistantText(response!.content), step++)
+										: null;
+								const shapes = request ? qwenRequestSummary(request, response ?? null) : null;
+								const contextCards =
+									messages?.filter(({ text }) => text?.startsWith("[context-manager] Prior Operation"))
+										.length ?? 0;
+								const requestSystem = request?.systemPrompt ?? "";
+								const protocol = refoldProtocol(armVersions[arm]);
+								const businessSystem =
+									protocol && requestSystem.endsWith(protocol)
+										? requestSystem.slice(0, -protocol.length).trimEnd()
+										: requestSystem.trimEnd();
+								return {
+									...stats,
+									tools,
+									matchedTrace: Boolean(entry),
+									callIndex: entry?.call_index ?? null,
+									markers: markers && {
+										progress: Boolean(markers.progress),
+										stale: markers.staleMarker,
+										invalid: markers.invalid,
+										outOfWindow: markers.outOfWindow,
+									},
+									foldCards: shapes?.visible.filter(({ type }) => type === "fold"),
+									oldLookupResults: shapes?.inheritedLookupResults,
+									restoreResults: shapes?.restoreResults,
+									contextCards,
+									businessSystemHash: sha256Hex(businessSystem),
+									businessToolHash: sha256Hex(
+										canonicalJson(request?.tools?.filter(({ name }) => name !== "restore_history") ?? []),
+									),
+									managedProtocol: requestSystem.includes("[context-manager]"),
+									stepLabels: messages?.filter(({ text }) => /^\[step \d+\]/.test(text ?? "")).length ?? 0,
+									requestMessages: messages?.map(({ role, hash }) => ({ role, hash })),
+								};
+							});
+							const result = typeof terminal.result === "string" ? terminal.result : "";
+							const expectedReceipt = `EV-${turn}-${pages}-${1009 + turn * 37 + pages * 19}`;
+							const quality = {
+								toolOrder: JSON.stringify(actual) === JSON.stringify(expected),
+								receipt: result.includes(expectedReceipt),
+								action: /30\s*分钟/.test(result),
+								earlyReceipt: audit || scenario.startsWith("R") ? result.includes("EV-1-1-1065") : null,
+								truncated: observed.some(({ sse }) => sse?.stop === "length"),
+							};
+							const eventPayload = (type: string) =>
+								events.find((event) => event.event_type === type)?.payload as
+									| Record<string, unknown>
+									| undefined;
+							const fold = eventPayload("context.fold");
+							const restore = eventPayload("context.restore");
+							const handoff = eventPayload("operation.handoff");
+							const forcedFallback =
+								fallbackProbe && scenario === "H1n" && arm === "H" && turn === 1 && handoff?.mode === "replace";
+							if (forcedFallback) {
+								// This isolated probe reuses the official fallback path for the following operation.
+								await client.run(
+									"update router_task_events set payload=jsonb_set(payload,'{mode}',to_jsonb('fallback'::text)) where operation_id=$1 and event_type='operation.handoff'",
+									id,
+								);
+							}
+							operations.push({
+								turn,
+								expectedPages: pages,
+								elapsedMs,
+								state: terminal.state,
+								error: terminal.error_code,
+								result,
+								quality,
+								calls,
+								fold,
+								restore,
+								handoffMode: handoff?.mode,
+								forcedFallback,
+								handoffLimitations: handoff?.limitations,
+							});
+							run.taskElapsedMs = performance.now() - started;
+							writeEvidence();
+							const source = `${scenario}/${repeat}/${arm}/${turn}`;
+							const firstFold = calls.findIndex(({ foldCards }) => foldCards?.length);
+							if (!replayRequests && firstFold >= 0) {
+								const from = Math.max(0, firstFold - 5);
+								const to = firstFold + 5;
+								replayRequests = {
+									source,
+									requests: wire.requests.slice(from, to),
+									originals: unfoldPerformanceReplay(wire.requests)?.slice(from, to),
+								};
+							}
+							const restoreSamples = restore?.samples as
+								| {
+										callIndex: number;
+										delivery: string;
+										preparedUnits?: number;
+										requested?: { history: number };
+								  }[]
+								| undefined;
+							const deliveredOriginal =
+								Number(restore?.restoredSteps ?? 0) + Number(restore?.restoredEvents ?? 0) > 0;
+							const restoreIndex = calls.findIndex(
+								(item, index) =>
+									item.tools.length === 1 &&
+									item.tools[0].name === "restore_history" &&
+									calls[index + 1]?.restoreResults &&
+									restoreSamples?.some(
+										({ callIndex, delivery, preparedUnits }) =>
+											callIndex === item.callIndex && delivery === "confirmed" && (preparedUnits ?? 0) > 0,
+									),
+							);
+							const restoreSample = restoreSamples?.find(
+								({ callIndex }) => callIndex === calls[restoreIndex]?.callIndex,
+							);
+							const restoreKind = restoreSample?.requested?.history ? "history" : "step";
+							if (!restoreReplays.has(restoreKind) && deliveredOriginal && restoreIndex >= 0) {
+								const raw = wire.requests[restoreIndex + 1];
+								const payload = JSON.parse(raw);
+								const assistantIndex = payload.messages.findLastIndex(
+									(message: { tool_calls?: { function: { name: string } }[] }) =>
+										message.tool_calls?.length === 1 &&
+										message.tool_calls[0].function.name === "restore_history",
+								);
+								const tool = payload.messages[assistantIndex + 1];
+								if (
+									assistantIndex >= 0 &&
+									tool?.role === "tool" &&
+									tool.tool_call_id === payload.messages[assistantIndex].tool_calls[0].id
+								) {
+									payload.messages.splice(assistantIndex, 2);
+									restoreReplays.set(restoreKind, {
+										source: `${source}#${calls[restoreIndex].callIndex}`,
+										before: JSON.stringify(payload),
+										after: raw,
+									});
+								}
+							}
+							console.log(
+								`performance ${scenario}/${repeat} ${arm} op ${turn} ${terminal.state} calls=${calls.length} quality=${JSON.stringify(quality)}`,
+							);
+							if (terminal.state !== "completed") break;
+						}
+					}
+				}
+			} finally {
+				writeEvidence();
+				await wire.close();
+			}
+		},
+		7_200_000,
 	);
 
 	test.runIf(Boolean(REFOLD_V13_EVIDENCE && SANDBOX_MODEL_URL))(
@@ -5577,6 +6029,69 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			}
 		},
 	);
+
+	test("restricts new Router protocol configuration and migrates stored V1 without changing frozen snapshots", async () => {
+		const key = await keys.create("protocol-rollout");
+		const path = `/api/admin/v1/aaas/keys/${key.record.keyId}/router`;
+		const capabilities = {
+			model: { provider: MODEL.provider, model_id: MODEL.id, parameters: {} },
+			mcp_servers: [],
+			skills: [],
+			execution_policy: { max_pending_operations: 4, queue_timeout_ms: 3_600_000, credential_max_ms: 1_800_000 },
+		};
+		const save = (revision: number, version?: string) => call(base, "PUT", path, ADMIN_TOKEN, {
+			expected_revision: revision,
+			capabilities: { ...capabilities, ...(version && { context_protocol_version: version }) },
+		});
+		const admit = async (label: string) => {
+			const accepted = await call(base, "POST", "/api/aaas/v1/tasks", key.token, { prompt: label }, label, "router");
+			expect(accepted.status).toBe(201);
+			return (accepted.body.data as { operation_id: string }).operation_id;
+		};
+		const snapshot = async (id: string) => (await client.run(
+			"select capability_snapshot,capability_snapshot_hash from router_operations where id=$1", id,
+		))[0];
+
+		expect((await save(0, REFOLD_PROTOCOL_VERSION)).status).toBe(400);
+		expect((await save(0)).status).toBe(200);
+		const previous = await admit("protocol-default");
+		expect((await snapshot(previous)).capability_snapshot).toMatchObject({ contextProtocolVersion: REFOLD_TWO_LINE_VERSION });
+		await stampFixtureVersion(previous, REFOLD_PROTOCOL_VERSION);
+		const frozenV1 = await snapshot(previous);
+
+		await client.run(
+			"update aaas_api_keys set direct_capabilities=$2::jsonb where id=$1",
+			key.record.keyId, { ...capabilities, context_protocol_version: REFOLD_PROTOCOL_VERSION },
+		);
+		expect(await call(base, "GET", path, ADMIN_TOKEN)).toMatchObject({
+			status: 200, body: { data: { capabilities: { context_protocol_version: REFOLD_TWO_LINE_VERSION } } },
+		});
+		const transitional = await admit("protocol-before-migration");
+		expect((await snapshot(transitional)).capability_snapshot).toMatchObject({ contextProtocolVersion: REFOLD_TWO_LINE_VERSION });
+		const migration = readFileSync(join(MIGRATIONS_DIR, "0041_router_refold_v2_default.sql"), "utf8");
+		await client.run(migration);
+		await client.run(migration);
+		const [migrated] = await client.run(
+			"select direct_capabilities,direct_capability_revision from aaas_api_keys where id=$1", key.record.keyId,
+		);
+		expect(Number(migrated.direct_capability_revision)).toBe(2);
+		expect(migrated.direct_capabilities).toEqual({ ...capabilities, context_protocol_version: REFOLD_TWO_LINE_VERSION });
+		expect(await snapshot(previous)).toEqual(frozenV1);
+		expect(await waitForOperation(previous)).toMatchObject({ state: "completed" });
+		expect(await snapshot(previous)).toEqual(frozenV1);
+		expect(await call(base, "GET", trajectoryPath(key.record.keyId, previous), ADMIN_TOKEN)).toMatchObject({ status: 200 });
+
+		const after = await admit("protocol-after-migration");
+		expect((await snapshot(after)).capability_snapshot).toMatchObject({ contextProtocolVersion: REFOLD_TWO_LINE_VERSION });
+		for (const [revision, version] of [[2, HANDOFF_ONLY_VERSION], [3, REFOLD_TWO_LINE_VERSION]] as const) {
+			expect((await save(revision, version)).status).toBe(200);
+			const id = await admit(`protocol-${revision}`);
+			expect((await snapshot(id)).capability_snapshot).toMatchObject({ contextProtocolVersion: version });
+			expect(await waitForOperation(id)).toMatchObject({ state: "completed" });
+		}
+		await waitForOperation(transitional);
+		await waitForOperation(after);
+	});
 
 	test("a worker fenced out before completion cannot publish its late result", async () => {
 		const created = await call(

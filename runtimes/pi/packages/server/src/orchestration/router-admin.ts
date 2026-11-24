@@ -13,7 +13,7 @@ import type { PublishingRepositories } from "../publishing/repositories.ts";
 import { inspectSandbox, type SandboxConfig } from "../runtime/sandbox.ts";
 import { OrchestrationError } from "./contracts.ts";
 import { resolveEffectiveCapabilities, saveDirectCapabilities } from "./router-capability.ts";
-import { directCapabilitiesSchema } from "./router-capability-contracts.ts";
+import { directCapabilitiesSchema, storedDirectCapabilitiesSchema } from "./router-capability-contracts.ts";
 import { operationViewSchema, taskViewSchema } from "./router-contracts.ts";
 import { operationOverview } from "./router-operation-overview.ts";
 import type { RouterRuntime } from "./router-runtime.ts";
@@ -309,7 +309,7 @@ export function createRouterAdmin(options: {
 				scope: key.router_capability_scope,
 				capabilityRevision: Number(key.direct_capability_revision),
 				capabilities:
-					key.direct_capabilities === null ? null : directCapabilitiesSchema.parse(key.direct_capabilities),
+					key.direct_capabilities === null ? null : storedDirectCapabilitiesSchema.parse(key.direct_capabilities),
 				canRollback:
 					key.status !== "revoked" &&
 					key.router_capability_scope === "router" &&

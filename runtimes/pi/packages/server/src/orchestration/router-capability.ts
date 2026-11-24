@@ -24,6 +24,7 @@ import {
 	directCapabilitiesSchema,
 	parseRouterCapabilitySnapshot,
 	sensitiveBindingSchema,
+	storedDirectCapabilitiesSchema,
 } from "./router-capability-contracts.ts";
 
 /** Router contracts use `mcp_<uuid>`; control repositories use the bare UUID. */
@@ -347,7 +348,7 @@ export async function resolveEffectiveCapabilities(options: {
 	const revision = Number(row.direct_capability_revision);
 	if (!Number.isInteger(revision) || revision < 1) throw unavailable();
 	if (options.expectedRevision !== undefined && options.expectedRevision !== revision) throw unavailable();
-	const parsed = directCapabilitiesSchema.safeParse(row.direct_capabilities);
+	const parsed = storedDirectCapabilitiesSchema.safeParse(row.direct_capabilities);
 	if (!parsed.success) throw unavailable();
 	const direct = parsed.data;
 	const scope = { tenantId: options.tenantId as TenantId };

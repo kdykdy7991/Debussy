@@ -49,8 +49,7 @@ const policyFields = [
 	{ field: "credential_max_ms", label: "凭据最长有效期", unit: "毫秒", max: 1_800_000 },
 ] as const;
 const contextOptions = [
-	{ value: "refold-pi/v1", label: "ReFold V1（默认）" },
-	{ value: "refold-pi/v2", label: "ReFold 两行协议（候选）" },
+	{ value: "refold-pi/v2", label: "ReFold + Handoff（默认）" },
 	{ value: "handoff-only/v1", label: "仅 Handoff（关闭 Folding）" },
 ] as const satisfies readonly { value: RouterContextProtocol; label: string }[];
 type WorkState = "loading" | "saving" | "resource" | "scope";
@@ -591,7 +590,7 @@ export function RouterCapabilitiesDrawer({
 										<label className={styles.field}>
 											<span>上下文管理</span>
 											<select
-												value={draft.context_protocol_version ?? "refold-pi/v1"}
+												value={draft.context_protocol_version ?? "refold-pi/v2"}
 												onChange={(event) => {
 													const option = contextOptions.find(({ value }) => value === event.currentTarget.value);
 													if (option) updateDraft({ ...draft, context_protocol_version: option.value });

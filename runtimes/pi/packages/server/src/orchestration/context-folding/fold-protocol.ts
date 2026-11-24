@@ -5,6 +5,8 @@ export const REFOLD_PROTOCOL_VERSION = "refold-pi/v1";
 export const REFOLD_TWO_LINE_VERSION = "refold-pi/v2";
 export const HANDOFF_ONLY_VERSION = "handoff-only/v1";
 export const CONTEXT_PROTOCOL_VERSIONS = [REFOLD_PROTOCOL_VERSION, REFOLD_TWO_LINE_VERSION, HANDOFF_ONLY_VERSION] as const;
+export const CONFIGURABLE_CONTEXT_PROTOCOL_VERSIONS = [REFOLD_TWO_LINE_VERSION, HANDOFF_ONLY_VERSION] as const;
+export const DEFAULT_CONTEXT_PROTOCOL_VERSION = REFOLD_TWO_LINE_VERSION;
 export type ContextProtocolVersion = (typeof CONTEXT_PROTOCOL_VERSIONS)[number];
 export const FOLD_WINDOW = 3;
 
@@ -19,7 +21,7 @@ export const REFOLD_PROTOCOL = [
 	"[/context-manager]",
 ].join("\n");
 
-// The V1.2 lab text, with its stable version identifier.
+// The V1.2 two-line protocol with its stable version identifier.
 const REFOLD_TWO_LINE_PROTOCOL = [
 	"[context-manager]",
 	REFOLD_TWO_LINE_VERSION,

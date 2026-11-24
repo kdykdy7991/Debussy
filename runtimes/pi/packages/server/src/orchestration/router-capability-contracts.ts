@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { CONTEXT_PROTOCOL_VERSIONS, type ContextProtocolVersion } from "./context-folding/fold-protocol.ts";
+import {
+	CONFIGURABLE_CONTEXT_PROTOCOL_VERSIONS,
+	CONTEXT_PROTOCOL_VERSIONS,
+	type ContextProtocolVersion,
+	DEFAULT_CONTEXT_PROTOCOL_VERSION,
+	REFOLD_PROTOCOL_VERSION,
+} from "./context-folding/fold-protocol.ts";
 import { ROUTER_TIME_BUDGETS } from "./router-contracts.ts";
 
 /** Three-state scope persisted on aaas_api_keys.router_capability_scope. */
@@ -69,9 +75,16 @@ export const directCapabilitiesSchema = z
 		local_tools: localToolsSchema.optional(),
 		skills: z.array(directCapabilitySkillSchema).max(32),
 		execution_policy: routerExecutionPolicySchema,
-		context_protocol_version: z.enum(CONTEXT_PROTOCOL_VERSIONS).optional(),
+		context_protocol_version: z.enum(CONFIGURABLE_CONTEXT_PROTOCOL_VERSIONS).optional(),
 	})
 	.strict();
+/** Transitional read for stored keys. Operation snapshots use their own frozen schema. */
+export const storedDirectCapabilitiesSchema = z.preprocess((value) => {
+	if (value === null || typeof value !== "object" || !("context_protocol_version" in value)) return value;
+	return value.context_protocol_version === REFOLD_PROTOCOL_VERSION
+		? { ...value, context_protocol_version: DEFAULT_CONTEXT_PROTOCOL_VERSION }
+		: value;
+}, directCapabilitiesSchema);
 export type DirectCapabilities = z.infer<typeof directCapabilitiesSchema>;
 export type DirectCapabilityServer = z.infer<typeof directCapabilityServerSchema>;
 

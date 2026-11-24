@@ -2,7 +2,7 @@ import type { AdminAuthController } from "../../publishing/auth-controller.ts";
 
 export type AaasConfigurationMode = "platform" | "configuration" | "version";
 export type RouterScope = "legacy" | "dual" | "router";
-export type RouterContextProtocol = "refold-pi/v1" | "refold-pi/v2" | "handoff-only/v1";
+export type RouterContextProtocol = "refold-pi/v2" | "handoff-only/v1";
 export interface AaasKey {
 	keyId: string;
 	name: string;
