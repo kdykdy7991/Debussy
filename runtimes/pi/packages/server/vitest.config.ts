@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import workspaceVitest from "../../vitest.base.ts";
 
 export default defineConfig({
 	test: {
@@ -9,6 +10,9 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: [
+			// The opt-in acceptance uses the workspace provider, including protocol fixes under test.
+			...(process.env.PI_NODE8_EVIDENCE || process.env.PI_REFOLD_V12_STAGE || process.env.PI_REFOLD_V13_EVIDENCE
+				? workspaceVitest.resolve?.alias ?? [] : []),
 			{
 				find: /^@earendil-works\/pi-coding-agent\/skills$/,
 				replacement: fileURLToPath(new URL("../coding-agent/src/skills.ts", import.meta.url)),

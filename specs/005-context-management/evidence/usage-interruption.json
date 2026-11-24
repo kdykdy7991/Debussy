@@ -1,0 +1,594 @@
+{
+  "before": [
+    {
+      "scenario": "cancel",
+      "taskId": "347bda4d-43c2-4898-a5ff-7239a755c7ba",
+      "operationId": "62c0a816-c551-4f37-985f-554aa1c92e5b",
+      "state": "canceled",
+      "error": null,
+      "outcome": {
+        "context_committed_sequence": null,
+        "usage": {
+          "input_tokens": 0,
+          "total_tokens": 0,
+          "output_tokens": 0
+        },
+        "usage_complete": true
+      },
+      "calls": [
+        {
+          "callIndex": 1,
+          "messages": 1,
+          "visible": [],
+          "tools": [],
+          "frozenToolNames": [
+            "lookup",
+            "mcp_read_resource_01a205b1637876b1abcb68cf0f964ba4",
+            "restore_history"
+          ],
+          "inheritedLookupResults": 0,
+          "restoreResults": 0,
+          "assistantHasText": false,
+          "validProgress": false,
+          "progressSyntaxInvalid": false,
+          "staleSupplied": false,
+          "stopReason": "aborted",
+          "completedStep": false,
+          "traceUsage": {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "cacheRead": null,
+            "cacheWrite": null
+          }
+        }
+      ],
+      "provider": [
+        {
+          "maxOutput": 2048,
+          "thinking": true,
+          "status": 200
+        }
+      ],
+      "adminContext": {
+        "status": "recorded",
+        "operation_sequence": 1,
+        "events": [
+          {
+            "sequence": "9",
+            "type": "context.fold",
+            "created_at": "2026-11-22T23:57:30.156Z",
+            "payload": {
+              "budget": {
+                "projection": {
+                  "attempts": [
+                    {
+                      "full": 0,
+                      "index": 0,
+                      "budget": 252812,
+                      "original": 0,
+                      "estimated": 11,
+                      "policyMax": 256000,
+                      "safetyMargin": 512,
+                      "contextWindow": 262144,
+                      "outputReserve": 2048,
+                      "runtimeOverhead": 628,
+                      "modelMetadataFallback": false
+                    }
+                  ],
+                  "inheritance": [],
+                  "omittedInheritance": 0,
+                  "originalBaselineEstimate": 11
+                },
+                "firstRequest": {
+                  "full": 0,
+                  "index": 0,
+                  "budget": 252812,
+                  "original": 0,
+                  "estimated": 11,
+                  "policyMax": 256000,
+                  "safetyMargin": 512,
+                  "contextWindow": 262144,
+                  "outputReserve": 2048,
+                  "runtimeOverhead": 628,
+                  "modelMetadataFallback": false
+                }
+              },
+              "folding": {
+                "boundary": 0,
+                "stepCount": 0,
+                "foldedCount": 0,
+                "foldedSteps": [],
+                "outOfWindow": 0,
+                "invalidStale": 0,
+                "foldingPasses": 0,
+                "protectedStale": 0,
+                "missingProgress": 0
+              },
+              "outcome": "canceled",
+              "coverage": "observed",
+              "requests": {
+                "overflow": [],
+                "estimator": "pi_messages_v1",
+                "viewSamples": [
+                  {
+                    "after": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "stale": [],
+                    "before": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "boundary": 0,
+                    "callIndex": 1,
+                    "stepCount": 0,
+                    "foldedCount": 0,
+                    "staleOmitted": 0,
+                    "modelMessages": 1,
+                    "newFoldedCount": 0,
+                    "newFoldedSteps": [],
+                    "protectedSteps": [],
+                    "mappingInvalidated": false,
+                    "modelEstimatedTokens": 11,
+                    "protectedStepsOmitted": 0
+                  }
+                ],
+                "unmatchedCalls": 0,
+                "foldingRequests": 0,
+                "omittedOverflow": 0,
+                "omittedViewSamples": 0,
+                "confirmedFoldedCount": 0,
+                "overflowWithoutStart": 0,
+                "providerStreamInvocations": 1
+              },
+              "outcomeCode": "USER_CANCELED",
+              "schemaVersion": 1,
+              "protocolVersion": "refold-pi/v1",
+              "cleanupConfirmed": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "timeout",
+      "taskId": "fc222905-752f-4fcd-89c0-65917bee550d",
+      "operationId": "d5d21bbb-3b6f-488c-b4f1-deed6025a324",
+      "state": "failed",
+      "error": "EXECUTION_TIMEOUT",
+      "outcome": {
+        "context_committed_sequence": null,
+        "usage": {
+          "input_tokens": 0,
+          "total_tokens": 0,
+          "output_tokens": 0
+        },
+        "usage_complete": true
+      },
+      "calls": [
+        {
+          "callIndex": 1,
+          "messages": 1,
+          "visible": [],
+          "tools": [],
+          "frozenToolNames": [
+            "lookup",
+            "mcp_read_resource_01a205b1637876b1abcb68cf0f964ba4",
+            "restore_history"
+          ],
+          "inheritedLookupResults": 0,
+          "restoreResults": 0,
+          "assistantHasText": false,
+          "validProgress": false,
+          "progressSyntaxInvalid": false,
+          "staleSupplied": false,
+          "stopReason": "aborted",
+          "completedStep": false,
+          "traceUsage": {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "cacheRead": null,
+            "cacheWrite": null
+          }
+        }
+      ],
+      "provider": [
+        {
+          "maxOutput": 2048,
+          "thinking": true,
+          "status": 200
+        }
+      ],
+      "adminContext": {
+        "status": "recorded",
+        "operation_sequence": 1,
+        "events": [
+          {
+            "sequence": "7",
+            "type": "context.fold",
+            "created_at": "2026-11-22T23:57:30.291Z",
+            "payload": {
+              "budget": {
+                "projection": {
+                  "attempts": [
+                    {
+                      "full": 0,
+                      "index": 0,
+                      "budget": 252812,
+                      "original": 0,
+                      "estimated": 11,
+                      "policyMax": 256000,
+                      "safetyMargin": 512,
+                      "contextWindow": 262144,
+                      "outputReserve": 2048,
+                      "runtimeOverhead": 628,
+                      "modelMetadataFallback": false
+                    }
+                  ],
+                  "inheritance": [],
+                  "omittedInheritance": 0,
+                  "originalBaselineEstimate": 11
+                },
+                "firstRequest": {
+                  "full": 0,
+                  "index": 0,
+                  "budget": 252812,
+                  "original": 0,
+                  "estimated": 11,
+                  "policyMax": 256000,
+                  "safetyMargin": 512,
+                  "contextWindow": 262144,
+                  "outputReserve": 2048,
+                  "runtimeOverhead": 628,
+                  "modelMetadataFallback": false
+                }
+              },
+              "folding": {
+                "boundary": 0,
+                "stepCount": 0,
+                "foldedCount": 0,
+                "foldedSteps": [],
+                "outOfWindow": 0,
+                "invalidStale": 0,
+                "foldingPasses": 0,
+                "protectedStale": 0,
+                "missingProgress": 0
+              },
+              "outcome": "failed",
+              "coverage": "observed",
+              "requests": {
+                "overflow": [],
+                "estimator": "pi_messages_v1",
+                "viewSamples": [
+                  {
+                    "after": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "stale": [],
+                    "before": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "boundary": 0,
+                    "callIndex": 1,
+                    "stepCount": 0,
+                    "foldedCount": 0,
+                    "staleOmitted": 0,
+                    "modelMessages": 1,
+                    "newFoldedCount": 0,
+                    "newFoldedSteps": [],
+                    "protectedSteps": [],
+                    "mappingInvalidated": false,
+                    "modelEstimatedTokens": 11,
+                    "protectedStepsOmitted": 0
+                  }
+                ],
+                "unmatchedCalls": 0,
+                "foldingRequests": 0,
+                "omittedOverflow": 0,
+                "omittedViewSamples": 0,
+                "confirmedFoldedCount": 0,
+                "overflowWithoutStart": 0,
+                "providerStreamInvocations": 1
+              },
+              "outcomeCode": "EXECUTION_TIMEOUT",
+              "schemaVersion": 1,
+              "protocolVersion": "refold-pi/v1",
+              "cleanupConfirmed": true
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "after": [
+    {
+      "scenario": "cancel",
+      "taskId": "1f894ab6-a255-49c1-81da-9b32de1c9ea9",
+      "operationId": "0a708e5c-e0ba-4a7c-a57c-d669377c1913",
+      "state": "canceled",
+      "error": null,
+      "outcome": {
+        "context_committed_sequence": null,
+        "usage": {},
+        "usage_complete": false
+      },
+      "calls": [
+        {
+          "callIndex": 1,
+          "messages": 1,
+          "visible": [],
+          "tools": [],
+          "frozenToolNames": [
+            "lookup",
+            "mcp_read_resource_01a205b735b873e68abed11e7c7812ef",
+            "restore_history"
+          ],
+          "inheritedLookupResults": 0,
+          "restoreResults": 0,
+          "assistantHasText": false,
+          "validProgress": false,
+          "progressSyntaxInvalid": false,
+          "staleSupplied": false,
+          "stopReason": "aborted",
+          "completedStep": false,
+          "traceUsage": null
+        }
+      ],
+      "provider": [
+        {
+          "maxOutput": 2048,
+          "thinking": true,
+          "status": 200
+        }
+      ],
+      "adminContext": {
+        "status": "recorded",
+        "operation_sequence": 1,
+        "events": [
+          {
+            "sequence": "9",
+            "type": "context.fold",
+            "created_at": "2026-11-23T00:03:50.443Z",
+            "payload": {
+              "budget": {
+                "projection": {
+                  "attempts": [
+                    {
+                      "full": 0,
+                      "index": 0,
+                      "budget": 252812,
+                      "original": 0,
+                      "estimated": 11,
+                      "policyMax": 256000,
+                      "safetyMargin": 512,
+                      "contextWindow": 262144,
+                      "outputReserve": 2048,
+                      "runtimeOverhead": 628,
+                      "modelMetadataFallback": false
+                    }
+                  ],
+                  "inheritance": [],
+                  "omittedInheritance": 0,
+                  "originalBaselineEstimate": 11
+                },
+                "firstRequest": {
+                  "full": 0,
+                  "index": 0,
+                  "budget": 252812,
+                  "original": 0,
+                  "estimated": 11,
+                  "policyMax": 256000,
+                  "safetyMargin": 512,
+                  "contextWindow": 262144,
+                  "outputReserve": 2048,
+                  "runtimeOverhead": 628,
+                  "modelMetadataFallback": false
+                }
+              },
+              "folding": {
+                "boundary": 0,
+                "stepCount": 0,
+                "foldedCount": 0,
+                "foldedSteps": [],
+                "outOfWindow": 0,
+                "invalidStale": 0,
+                "foldingPasses": 0,
+                "protectedStale": 0,
+                "missingProgress": 0
+              },
+              "outcome": "canceled",
+              "coverage": "observed",
+              "requests": {
+                "overflow": [],
+                "estimator": "pi_messages_v1",
+                "viewSamples": [
+                  {
+                    "after": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "stale": [],
+                    "before": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "boundary": 0,
+                    "callIndex": 1,
+                    "stepCount": 0,
+                    "foldedCount": 0,
+                    "staleOmitted": 0,
+                    "modelMessages": 1,
+                    "newFoldedCount": 0,
+                    "newFoldedSteps": [],
+                    "protectedSteps": [],
+                    "mappingInvalidated": false,
+                    "modelEstimatedTokens": 11,
+                    "protectedStepsOmitted": 0
+                  }
+                ],
+                "unmatchedCalls": 0,
+                "foldingRequests": 0,
+                "omittedOverflow": 0,
+                "omittedViewSamples": 0,
+                "confirmedFoldedCount": 0,
+                "overflowWithoutStart": 0,
+                "providerStreamInvocations": 1
+              },
+              "outcomeCode": "USER_CANCELED",
+              "schemaVersion": 1,
+              "protocolVersion": "refold-pi/v1",
+              "cleanupConfirmed": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "timeout",
+      "taskId": "8faf0226-8041-443a-a6f1-f9eb787cc100",
+      "operationId": "a496e8ae-4af2-4495-965a-9ef69ef601c0",
+      "state": "failed",
+      "error": "EXECUTION_TIMEOUT",
+      "outcome": {
+        "context_committed_sequence": null,
+        "usage": {},
+        "usage_complete": false
+      },
+      "calls": [
+        {
+          "callIndex": 1,
+          "messages": 1,
+          "visible": [],
+          "tools": [],
+          "frozenToolNames": [
+            "lookup",
+            "mcp_read_resource_01a205b735b873e68abed11e7c7812ef",
+            "restore_history"
+          ],
+          "inheritedLookupResults": 0,
+          "restoreResults": 0,
+          "assistantHasText": false,
+          "validProgress": false,
+          "progressSyntaxInvalid": false,
+          "staleSupplied": false,
+          "stopReason": "aborted",
+          "completedStep": false,
+          "traceUsage": null
+        }
+      ],
+      "provider": [
+        {
+          "maxOutput": 2048,
+          "thinking": true,
+          "status": 200
+        }
+      ],
+      "adminContext": {
+        "status": "recorded",
+        "operation_sequence": 1,
+        "events": [
+          {
+            "sequence": "7",
+            "type": "context.fold",
+            "created_at": "2026-11-23T00:03:50.584Z",
+            "payload": {
+              "budget": {
+                "projection": {
+                  "attempts": [
+                    {
+                      "full": 0,
+                      "index": 0,
+                      "budget": 252812,
+                      "original": 0,
+                      "estimated": 11,
+                      "policyMax": 256000,
+                      "safetyMargin": 512,
+                      "contextWindow": 262144,
+                      "outputReserve": 2048,
+                      "runtimeOverhead": 628,
+                      "modelMetadataFallback": false
+                    }
+                  ],
+                  "inheritance": [],
+                  "omittedInheritance": 0,
+                  "originalBaselineEstimate": 11
+                },
+                "firstRequest": {
+                  "full": 0,
+                  "index": 0,
+                  "budget": 252812,
+                  "original": 0,
+                  "estimated": 11,
+                  "policyMax": 256000,
+                  "safetyMargin": 512,
+                  "contextWindow": 262144,
+                  "outputReserve": 2048,
+                  "runtimeOverhead": 628,
+                  "modelMetadataFallback": false
+                }
+              },
+              "folding": {
+                "boundary": 0,
+                "stepCount": 0,
+                "foldedCount": 0,
+                "foldedSteps": [],
+                "outOfWindow": 0,
+                "invalidStale": 0,
+                "foldingPasses": 0,
+                "protectedStale": 0,
+                "missingProgress": 0
+              },
+              "outcome": "failed",
+              "coverage": "observed",
+              "requests": {
+                "overflow": [],
+                "estimator": "pi_messages_v1",
+                "viewSamples": [
+                  {
+                    "after": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "stale": [],
+                    "before": {
+                      "messages": 1,
+                      "estimatedTokens": 11
+                    },
+                    "boundary": 0,
+                    "callIndex": 1,
+                    "stepCount": 0,
+                    "foldedCount": 0,
+                    "staleOmitted": 0,
+                    "modelMessages": 1,
+                    "newFoldedCount": 0,
+                    "newFoldedSteps": [],
+                    "protectedSteps": [],
+                    "mappingInvalidated": false,
+                    "modelEstimatedTokens": 11,
+                    "protectedStepsOmitted": 0
+                  }
+                ],
+                "unmatchedCalls": 0,
+                "foldingRequests": 0,
+                "omittedOverflow": 0,
+                "omittedViewSamples": 0,
+                "confirmedFoldedCount": 0,
+                "overflowWithoutStart": 0,
+                "providerStreamInvocations": 1
+              },
+              "outcomeCode": "EXECUTION_TIMEOUT",
+              "schemaVersion": 1,
+              "protocolVersion": "refold-pi/v1",
+              "cleanupConfirmed": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

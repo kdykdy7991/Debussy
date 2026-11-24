@@ -5,7 +5,7 @@
  * The Router never creates Conversation/Work Item/Assignment. Execution uses
  * the phase-two shared Pi/MCP entry through `createRouterOperationExecutor`.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { TransactionSql } from "postgres";
 import type { TranscriptProgress } from "@earendil-works/pi-protocol";
@@ -47,8 +47,16 @@ import {
 	taskViewSchema,
 } from "./router-contracts.ts";
 import { OrchestrationError } from "./contracts.ts";
+import { completeOperationHandoff, prepareOperationHandoff, readHandoffSources } from "./context-handoff.ts";
+import { assistantText, HANDOFF_ONLY_VERSION, projectBusinessText, REFOLD_PROTOCOL_VERSION } from "./context-folding/fold-protocol.ts";
+import { type HistoryRef, readCommittedHistory } from "./context-folding/history-ref.ts";
+import { jsonRecord, MAX_RESTORE_BYTES, RESTORE_HISTORY_TOOL } from "./context-folding/recovery-content.ts";
 import { WorkCredentialBox } from "./credentials.ts";
-import { createRouterOperationExecutor } from "./router-operation-execution.ts";
+import { createRouterOperationExecutor, type RouterOperationOutcome } from "./router-operation-execution.ts";
+import {
+	CONTEXT_BUDGET_EXCEEDED, type ContextInheritance, type ContextInheritanceDecision, MAX_INHERITANCE_RECORDS,
+	readTaskContextPlan, routerHistory, type TaskContextPlan,
+} from "./router-task-context.ts";
 import { SANDBOX_PROVIDER, type SandboxConfig } from "../runtime/sandbox.ts";
 import { routerCredentialScope, type RouterOperationSealedCredentials } from "./router-operation-credentials.ts";
 import { parseRuntimeSpec, type RuntimeSpec } from "../publishing/runtime-spec/schema.ts";
@@ -75,6 +83,7 @@ type HistoryWrite = {
 	readonly type: "assistant.message" | "tool.call" | "tool.result";
 	readonly payload: Record<string, unknown>;
 };
+type AssistantHistory = { readonly rendered: string; readonly stored: string };
 type EventWrite = {
 	readonly operationId?: string;
 	readonly type: string;
@@ -93,6 +102,8 @@ export interface RouterRuntimeOptions {
 	readonly masterKey: Uint8Array;
 	/** Test seam: worker identity defaults to one per process/session. */
 	readonly workerInstanceId?: string;
+	/** Server-side fixture issuer until node 6 projects the authorized HistoryRef into Context. */
+	readonly issueHistoryRefsForTests?: (operationId: string, issue: (ref: HistoryRef) => string) => void;
 	readonly now?: () => number;
 	readonly onError?: (error: unknown) => void;
 }
@@ -112,6 +123,7 @@ interface PendingOperation {
 	readonly inputEventSequence: string;
 	readonly inputText: string;
 	readonly snapshot: RouterCapabilitySnapshot;
+	readonly snapshotHash: string;
 	readonly credentialDeadline: Date | null;
 	readonly executionDeadline: Date;
 	readonly fenceToken: string;
@@ -222,7 +234,7 @@ async function specFromSnapshot(
 		contextPolicy: {
 			maxTurns: 100,
 			maxContextTokens: 256_000,
-			toolResultMaxBytes: 65_536,
+			toolResultMaxBytes: MAX_RESTORE_BYTES,
 			logLevel: "standard",
 		},
 		runtimePolicy: {
@@ -260,6 +272,7 @@ export class RouterRuntime {
 	private timer: NodeJS.Timeout | undefined;
 	private polling: Promise<void> | undefined;
 	private readonly onError: (error: unknown) => void;
+	private readonly issueHistoryRefsForTests?: RouterRuntimeOptions["issueHistoryRefsForTests"];
 
 	constructor(options: RouterRuntimeOptions) {
 		this.client = options.client;
@@ -271,6 +284,7 @@ export class RouterRuntime {
 		this.workerInstanceId = options.workerInstanceId ?? routerWorkerIdentity();
 		this.now = options.now ?? Date.now;
 		this.onError = options.onError ?? (() => undefined);
+		this.issueHistoryRefsForTests = options.issueHistoryRefsForTests;
 		this.executor = createRouterOperationExecutor({
 			adapter: options.adapter,
 			sandboxConfig: options.sandboxConfig,
@@ -613,7 +627,12 @@ export class RouterRuntime {
 			selected,
 			tx,
 		});
-		return buildRouterCapabilitySnapshot({ keyId: principal.keyId, effective });
+		if (effective.servers.some((server) => server.tools.some((tool) => tool.name === RESTORE_HISTORY_TOOL))) {
+			throw failure(403, "CAPABILITY_UNAVAILABLE", "业务工具名称与平台保留工具冲突");
+		}
+		return buildRouterCapabilitySnapshot({
+			keyId: principal.keyId, effective, contextProtocolVersion: effective.contextProtocolVersion ?? REFOLD_PROTOCOL_VERSION,
+		});
 	}
 
 	private async insertEvent(
@@ -848,6 +867,7 @@ export class RouterRuntime {
 				inputEventSequence: String(row.input_event_sequence),
 				inputText: String(row.input_text),
 				snapshot,
+				snapshotHash: String(row.capability_snapshot_hash),
 				credentialDeadline,
 				executionDeadline,
 				fenceToken,
@@ -859,8 +879,11 @@ export class RouterRuntime {
 	private async withActive<T>(
 		op: PendingOperation,
 		work: (tx: TransactionSql, task: Record<string, unknown>, row: Record<string, unknown>) => Promise<T>,
+		statementTimeoutMs?: number,
 	): Promise<T | undefined> {
 		return this.client.transaction(async (tx) => {
+			if (statementTimeoutMs !== undefined)
+				await txRows(tx, "select set_config('statement_timeout',$1,true)", `${statementTimeoutMs}ms`);
 			const [task] = await txRows(
 				tx,
 				"select * from router_tasks where tenant_id=$1 and id=$2 for update",
@@ -915,10 +938,16 @@ export class RouterRuntime {
 		return String(sequence);
 	}
 
-	private async contextFor(op: PendingOperation): Promise<RestoredContext> {
+	private async contextFor(op: PendingOperation): Promise<TaskContextPlan | { history: RestoredContext; decision: ContextInheritanceDecision }> {
+		if (op.snapshot.contextProtocolVersion !== undefined) {
+			return readTaskContextPlan(this.client, { tenantId: this.tenantId, taskId: op.taskId, sequence: op.sequence });
+		}
 		const rows = await this.client.run(
-			`select e.event_type,e.payload,o.state
+			`select e.event_type,e.payload,o.state,o.id,o.operation_sequence,
+			        o.context_committed_sequence::text,h.sequence::text as handoff_sequence,h.payload->>'mode' as handoff_mode
 			 from router_task_events e join router_operations o on o.tenant_id=e.tenant_id and o.task_id=e.task_id and o.id=e.operation_id
+			 left join router_task_events h on h.tenant_id=o.tenant_id and h.task_id=o.task_id and h.operation_id=o.id
+			   and h.event_type='operation.handoff'
 			 where e.tenant_id=$1 and e.task_id=$2 and o.operation_sequence < $3
 			   and (e.event_type in ('user.message','operation.failed','operation.canceled')
 			     or (e.event_type in ('assistant.message','tool.call','tool.result')
@@ -929,6 +958,7 @@ export class RouterRuntime {
 			op.sequence,
 		);
 		const transcript: RestoredTranscriptMessage[] = [];
+		const inheritance: ContextInheritance[] = [];
 		let toolCalls: RestoredTranscriptMessage["content"][number][] = [];
 		let toolResults: RestoredTranscriptMessage[] = [];
 		const flushTools = () => {
@@ -942,6 +972,17 @@ export class RouterRuntime {
 			if (row.event_type !== "tool.call" && row.event_type !== "tool.result") flushTools();
 			switch (row.event_type) {
 				case "user.message":
+					inheritance.push({
+						operationId: String(row.id),
+						operationSequence: Number(row.operation_sequence),
+						operationState: String(row.state),
+						committedSequence: (row.context_committed_sequence as string | null) ?? undefined,
+						handoffSequence: (row.handoff_sequence as string | null) ?? undefined,
+						handoffMode: row.handoff_mode === "replace" || row.handoff_mode === "fallback" ? row.handoff_mode : undefined,
+						mode: "original",
+						source: row.state === "completed" ? "raw_history" : "input_only",
+						reason: row.state === "completed" ? "legacy_snapshot" : "not_completed",
+					});
 					transcript.push({ role: "user", content: [{ type: "text", text: String(payload.text) }] });
 					break;
 				case "assistant.message":
@@ -984,25 +1025,58 @@ export class RouterRuntime {
 		}
 		flushTools();
 		return {
-			messages: [],
-			transcript,
-			turns: [],
-			interruptedTurnIds: [],
-			skippedEvents: 0,
-			droppedChunks: 0,
-			errorEventCount: 0,
-			observedLogLevel: "standard",
+			history: routerHistory(transcript),
+			decision: {
+				path: "legacy",
+				inheritance: inheritance.slice(-MAX_INHERITANCE_RECORDS),
+				omittedInheritance: Math.max(0, inheritance.length - MAX_INHERITANCE_RECORDS),
+			},
 		};
+	}
+
+	private async writeContextInheritance(op: PendingOperation, decision: ContextInheritanceDecision): Promise<void> {
+		try {
+			await this.withActive(op, async (tx, task, row) => {
+				if (row.state !== "running" || task.canceled_at !== null) return;
+				await txRows(tx,
+					"update router_operations set context_counts=coalesce(context_counts,'{}'::jsonb) || $3::jsonb where tenant_id=$1 and id=$2",
+					this.tenantId, op.id, { inherited_handoffs:decision.path==="legacy"?0:decision.inheritedHandoffs });
+				await this.addEvents(tx, task, [{
+					operationId: op.id,
+					type: "context.inheritance",
+					internal: true,
+					payload: {
+						schemaVersion: 1,
+						operationId: op.id,
+						operationSequence: op.sequence,
+						protocolVersion: op.snapshot.contextProtocolVersion,
+						execution: {
+							snapshotVersion: op.snapshot.version,
+							capabilityRevision: op.snapshot.capabilityRevision,
+							snapshotHash: op.snapshotHash,
+							workerFingerprint: createHash("sha256").update(this.workerInstanceId).digest("hex"),
+						},
+						...decision,
+					},
+				}]);
+			}, 750);
+		} catch {
+			try {
+				this.onError(new Error("Router context inheritance diagnostics unavailable"));
+			} catch {
+				// Diagnostics must not change the execution outcome.
+			}
+		}
 	}
 
 	private async execute(op: PendingOperation, controller: AbortController): Promise<void> {
 		let callbacks = Promise.resolve();
 		let sandboxResults = Promise.resolve();
-		let outcome: PiExecutionOutcome = { status: "failed", error: "EXECUTION_FAILED" };
+		let outcome: RouterOperationOutcome = { status: "failed", error: "EXECUTION_FAILED" };
 		let settled = true;
 		const toolCalls = new Set<string>();
 		const finishedTools = new Set<string>();
-		let lastAssistant: string | undefined;
+		let lastAssistant: AssistantHistory | undefined;
 		try {
 			const started = await this.withActive(op, async (tx, task, row) => {
 				if (row.state !== "queued" || task.canceled_at !== null) return false;
@@ -1016,7 +1090,7 @@ export class RouterRuntime {
 				}
 				await txRows(
 					tx,
-					"update router_operations set state='running',started_at=now(),context_baseline_sequence=$3,updated_at=now() where tenant_id=$1 and id=$2",
+					"update router_operations set state='running',context_counts='{\"folded_steps\":0,\"confirmed_restores\":0}'::jsonb,started_at=now(),context_baseline_sequence=$3,updated_at=now() where tenant_id=$1 and id=$2",
 					this.tenantId,
 					op.id,
 					String(BigInt(op.inputEventSequence) - 1n),
@@ -1034,12 +1108,14 @@ export class RouterRuntime {
 				specFromSnapshot(op.snapshot, this.repos, this.tenantId as TenantId),
 			]);
 			if (this.now() >= op.executionDeadline.getTime()) throw failure(409, "EXECUTION_TIMEOUT", "Operation 已超时");
+			if (!("operations" in history)) await this.writeContextInheritance(op, history.decision);
 			outcome = await this.executor.execute({
 				operationId: op.id,
 				tenantId: this.tenantId as TenantId,
 				principalId: op.keyId as never,
 				publishedAppVersionId: spec.publishedAppVersionId,
 				spec,
+				...(op.snapshot.contextProtocolVersion && { contextProtocolVersion: op.snapshot.contextProtocolVersion }),
 				...(op.snapshot.localTools?.includes("bash")
 					? { sandboxPolicy: { tenantId: this.tenantId, workspaceId: op.taskId, deadlineAt: op.executionDeadline.getTime() } }
 					: {}),
@@ -1051,10 +1127,29 @@ export class RouterRuntime {
 					maxConcurrentTurnsPerConversation: spec.runtimePolicy.maxConcurrentTurnsPerConversation,
 				},
 				input: op.inputText,
-				context: { history },
+				...("operations" in history
+					? { contextPlan: history, onContextInheritance: (decision) => this.writeContextInheritance(op, decision) }
+					: { context: { history: history.history } }),
 				signal: controller.signal,
 				deadlineMs: Math.max(1, op.executionDeadline.getTime() - this.now()),
 				credentials,
+				issueHistoryRefs: this.issueHistoryRefsForTests && ((issue) => this.issueHistoryRefsForTests?.(op.id, issue)),
+				withHistoryAccess: (signal, work) => this.withActive(op, async (tx, task, row) => {
+					const authorized = () => {
+						const now = this.now();
+						const credentialDeadline = row.credential_deadline as Date | null;
+						return !signal.aborted && task.key_id === op.keyId && task.canceled_at === null &&
+							row.state === "running" && Number(row.operation_sequence) === op.sequence &&
+							(row.lease_expires_at as Date).getTime() > now &&
+							(row.execution_deadline as Date).getTime() > now &&
+							(!credentialDeadline || credentialDeadline.getTime() > now);
+					};
+					if (!authorized()) return;
+					const result = await work((ref, after, bytes) => readCommittedHistory(tx, {
+						tenantId: this.tenantId, taskId: op.taskId, operationSequence: op.sequence,
+					}, ref, after, bytes));
+					return authorized() ? result : undefined;
+				}),
 				authorizeMcpCall: async () => {
 					const authorized = await this.withActive(
 						op,
@@ -1070,12 +1165,20 @@ export class RouterRuntime {
 				onProgress: (progress) => {
 					const event = this.historyFromProgress(op, progress, toolCalls, finishedTools);
 					if (!event) return;
-					if (event.type === "assistant.message") lastAssistant = String(event.payload.text);
+					if (event.type === "assistant.message") {
+						// Pi's terminal text joins blocks with newlines. Keep the original event for History.
+						const stored = String(event.payload.text);
+						lastAssistant = {
+							stored,
+							rendered: op.snapshot.contextProtocolVersion && progress.type === "item_finished" && progress.item.role === "assistant"
+								? assistantText(progress.item.content) : stored,
+						};
+					}
 					const completed = finishedTools.size;
 					callbacks = callbacks.then(() => this.writeProgress(op, event, completed));
 					void callbacks.catch(this.onError);
 				},
-				onLlmTrace: async (trace) => this.recordTrace(op, trace),
+				onLlmTrace: async (trace, counts) => this.recordTrace(op, trace, counts),
 				onSandboxResult: (result) => {
 					sandboxResults = sandboxResults.then(async () => {
 						await this.withActive(op, async (tx, task) => {
@@ -1092,15 +1195,22 @@ export class RouterRuntime {
 			});
 			await callbacks;
 		} catch (error) {
-			if (outcome.status === "completed")
-				outcome = { status: "failed", error: "EXECUTION_FAILED", usage: outcome.usage, llmUsage: outcome.llmUsage };
-			else if (error instanceof OrchestrationError)
-				outcome = { status: "failed", error: error.code, usage: outcome.usage, llmUsage: outcome.llmUsage };
-			else this.onError(error);
+			const code = outcome.status === "completed"
+				? "EXECUTION_FAILED"
+				: error instanceof OrchestrationError ? error.code : undefined;
+			if (code !== undefined) {
+				outcome = {
+					status: "failed",
+					error: code,
+					usage: outcome.usage,
+					llmUsage: outcome.llmUsage,
+					contextReport: outcome.contextReport,
+				};
+			} else this.onError(error);
 			await callbacks.catch(() => undefined);
 		}
 		await sandboxResults;
-		await this.finish(op, outcome, lastAssistant, settled);
+		await this.finish(op, outcome, lastAssistant, settled, toolCalls.size !== finishedTools.size);
 	}
 
 	private historyFromProgress(
@@ -1116,6 +1226,7 @@ export class RouterRuntime {
 			if (text) return { type: "assistant.message", payload: { text } };
 		}
 		if (item.role !== "tool") return;
+		if (op.snapshot.contextProtocolVersion && item.toolName === RESTORE_HISTORY_TOOL) return;
 		const server = op.snapshot.servers.find((server) => server.tools.some((tool) => tool.name === item.toolName));
 		const local = item.toolName === "bash" && op.snapshot.localTools?.includes("bash");
 		if (!server && !local) return;
@@ -1136,6 +1247,7 @@ export class RouterRuntime {
 					...common,
 					content: item.content.filter((part) => part.type === "text" || part.type === "image"),
 					isError: item.isError === true,
+					...(op.snapshot.contextProtocolVersion && jsonRecord(item.details)?.resultTruncated === true && { truncated: true }),
 				},
 			};
 		}
@@ -1166,9 +1278,15 @@ export class RouterRuntime {
 		});
 	}
 
-	private async recordTrace(op: PendingOperation, trace: LlmCallTrace): Promise<void> {
+	private async recordTrace(op: PendingOperation, trace: LlmCallTrace, counts?: { folded_steps: number; confirmed_restores: number }): Promise<void> {
 		await this.withActive(op, async (tx, _task, row) => {
 			if (row.state !== "running") return;
+			if (counts) {
+				await txRows(tx,
+					`update router_operations set context_counts=coalesce(context_counts,'{}'::jsonb) || $3::jsonb
+					 where tenant_id=$1 and id=$2 and not coalesce(context_counts @> $3::jsonb,false)`,
+					this.tenantId, op.id, counts);
+			}
 			const payload = JSON.stringify(trace.kind === "request" ? trace.context : trace.message);
 			if (trace.kind === "request") {
 				await txRows(
@@ -1200,9 +1318,10 @@ export class RouterRuntime {
 
 	private async finish(
 		op: PendingOperation,
-		outcome: PiExecutionOutcome,
-		lastAssistant?: string,
+		outcome: RouterOperationOutcome,
+		lastAssistant?: AssistantHistory,
 		settled = true,
+		pendingToolCalls = false,
 	): Promise<void> {
 		await this.withActive(op, async (tx, task, row) => {
 			if (row.state !== "running" && row.state !== "queued") {
@@ -1221,6 +1340,7 @@ export class RouterRuntime {
 				"INVALID_CAPABILITY_SNAPSHOT",
 				"CREDENTIAL_EXPIRED",
 				"EXECUTION_TIMEOUT",
+				CONTEXT_BUDGET_EXCEEDED,
 				"MCP_AUTH_FAILED",
 				"MCP_RESULT_BLOCKED",
 				"EXECUTION_NOT_AUTHORIZED",
@@ -1238,21 +1358,120 @@ export class RouterRuntime {
 			else if (outcome.status === "failed" && knownErrors.includes(outcome.error)) code = outcome.error;
 			else if (outcome.status === "cancelled") code = "EXECUTION_INTERRUPTED";
 			const output = "outputText" in outcome ? outcome.outputText : undefined;
-			if (output && output !== lastAssistant)
+			const protocol = op.snapshot.contextProtocolVersion;
+			const result = output !== undefined && protocol && protocol !== HANDOFF_ONLY_VERSION ? projectBusinessText(output) : output;
+			let finalStoredText: string | undefined;
+			if (output && output !== lastAssistant?.rendered) {
 				await this.addEvents(tx, task, [
 					{ operationId: op.id, type: "assistant.message", payload: { text: output }, internal: true },
 				]);
+				finalStoredText = output;
+			} else if (output) {
+				finalStoredText = lastAssistant?.stored;
+			}
+			if (
+				status === "completed" && row.state === "running" &&
+				protocol !== undefined &&
+				(row.lease_expires_at as Date).getTime() > this.now()
+			) {
+				const draft = prepareOperationHandoff(result ?? "", outcome.contextReport, pendingToolCalls, protocol);
+				const sources = await readHandoffSources(tx, {
+					tenantId: this.tenantId, taskId: op.taskId, operationId: op.id, throughSequence: String(task.event_sequence),
+				}, finalStoredText, draft.evidence);
+				const payload = completeOperationHandoff(draft, sources);
+				const now = this.now();
+				if ((row.lease_expires_at as Date).getTime() > now && op.executionDeadline.getTime() > now) {
+					await this.addEvents(tx, task, [
+						{ operationId: op.id, type: "operation.handoff", payload: { ...payload }, internal: true },
+					]);
+				}
+			}
+			const report = outcome.contextReport;
+			const projection = report?.budgetChecks?.projection.attempts.at(-1);
+			const finalCounts = {
+				folded_steps: report?.requests?.confirmedFoldedCount ?? (protocol === undefined ? 0 : null),
+				confirmed_restores: report?.recovery?.confirmedCalls ?? (protocol === undefined ? 0 : null),
+				inherited_handoffs: projection ? (projection.reason ? 0 : projection.full + projection.index)
+					: protocol === undefined ? 0 : undefined,
+			};
 			await this.endOperation(
 				tx,
 				task,
 				op.id,
 				status,
 				code,
-				status === "completed" ? (output ?? "") : null,
+				status === "completed" ? (result ?? "") : null,
 				usage,
 				complete,
 				settled,
+				finalCounts,
 			);
+			if (protocol !== undefined) {
+				try {
+					const { requests, recovery } = report ?? {};
+					const partial =
+						!settled || !requests || requests.unmatchedCalls || requests.overflowWithoutStart ||
+						requests.omittedViewSamples || requests.omittedOverflow ||
+						requests.overflow.some((item) => item.outcome === "incomplete") ||
+						requests.viewSamples.some((item) =>
+							item.staleOmitted || item.protectedStepsOmitted || item.newFoldedCount > item.newFoldedSteps.length) ||
+						report?.budgetChecks?.projection.omittedInheritance;
+					const summary = {
+						schemaVersion: 1,
+						protocolVersion: protocol,
+						coverage: !report ? "missing" : partial ? "partial" : "observed",
+						cleanupConfirmed: settled,
+						outcome: status,
+						...(status !== "completed" && { outcomeCode: code }),
+						confirmedRestoreCalls: recovery?.confirmedCalls,
+						folding: report?.folding,
+						requests,
+						budget: report?.budgetChecks,
+					};
+					const payloadLimit = 64 * 1024;
+					// Preserve the newest samples and count additional omissions if a view is unusually large.
+					if (requests && Buffer.byteLength(JSON.stringify(summary)) > payloadLimit) {
+						const reduced = { ...requests, viewSamples: [...requests.viewSamples] };
+						summary.requests = reduced;
+						summary.coverage = "partial";
+						while (reduced.viewSamples.length && Buffer.byteLength(JSON.stringify(summary)) > payloadLimit) {
+							reduced.viewSamples.shift();
+							reduced.omittedViewSamples++;
+						}
+					}
+					const events: EventWrite[] = [
+						{ type: "context.fold", operationId: op.id, internal: true, payload: summary },
+					];
+					if (recovery?.requests || recovery?.samples?.length) {
+						events.push({
+							type: "context.restore",
+							operationId: op.id,
+							internal: true,
+							payload: {
+								schemaVersion: 1,
+								protocolVersion: protocol,
+								cleanupConfirmed: settled,
+								coverage: !settled || recovery.omittedSamples || recovery.unconfirmedCalls ? "partial" : "observed",
+								...recovery,
+							},
+						});
+					}
+					if (events.some(({ payload }) => Buffer.byteLength(JSON.stringify(payload)) > payloadLimit)) {
+						throw new Error("Context diagnostic event exceeds its payload limit");
+					}
+					await tx.savepoint(async (diagnosticTx) => {
+						await txRows(diagnosticTx, "select set_config('statement_timeout','750ms',true)");
+						await this.addEvents(diagnosticTx, { ...task }, events);
+					});
+				} catch {
+					// No SQL details, payloads or credentials should escape into application logs.
+					try {
+						this.onError(new Error("Router context diagnostics unavailable"));
+					} catch {
+						// The error sink is also best effort.
+					}
+				}
+			}
 		});
 	}
 
@@ -1285,6 +1504,7 @@ export class RouterRuntime {
 		usage: Usage = {},
 		complete = false,
 		settled = true,
+		counts?: {folded_steps:number|null;confirmed_restores:number|null;inherited_handoffs?:number},
 	): Promise<void> {
 		const sequence = await this.addEvents(tx, task, [
 			{
@@ -1296,6 +1516,7 @@ export class RouterRuntime {
 		await txRows(
 			tx,
 			`update router_operations set state=$3,result=$4,error_code=$5,cancel_reason=$6,usage=$7::jsonb,
+				context_counts=$10::jsonb,
 				usage_complete=$8,context_committed_sequence=$9,ended_at=now(),updated_at=now()
 			 where tenant_id=$1 and id=$2 and state in ('queued','running')`,
 			this.tenantId,
@@ -1307,6 +1528,7 @@ export class RouterRuntime {
 			usage,
 			complete,
 			status === "completed" ? sequence : null,
+			counts ?? null,
 		);
 		if (status === "completed") {
 			await txRows(

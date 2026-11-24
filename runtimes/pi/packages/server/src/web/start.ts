@@ -22,7 +22,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import { attachmentStoreReader, CitationService, CitationStore } from "../citations/index.ts";
 import type { CodingAgentPiSessionBackendOptions } from "../coding-agent/backend.ts";
-import { CodingAgentPiSessionBackend } from "../coding-agent/backend.ts";
+import { CodingAgentPiSessionBackend, createEphemeralSessionFactory } from "../coding-agent/backend.ts";
 import { composeEmbedPlane, type EmbedPlaneHandle } from "../embed/start.ts";
 import type { VoiceEngineConfig } from "../embed/voice-engine/config.ts";
 import { PiServerError } from "../errors.ts";
@@ -33,7 +33,6 @@ import { type ControlPlaneHandle, composeControlPlane } from "../publishing/cont
 import { createAdminDebugSessionsHttpHandler } from "../publishing/control/debug-sessions-http.ts";
 import { createAdminDebugConversationHandler } from "../publishing/debug/http.ts";
 import { createDebugRealtimeBackend, DebugConversationRealtime } from "../publishing/debug/realtime.ts";
-import type { DebugSessionFactory } from "../publishing/debug/service.ts";
 import { DebugConversationService } from "../publishing/debug/service.ts";
 import { createMcpRuntimeToolFactory } from "../publishing/mcp/runtime-tools.ts";
 import { createSkillMaterializer } from "../publishing/runtime/skill-materializer.ts";
@@ -221,24 +220,7 @@ export async function startWebServer(options: StartWebServerOptions = {}): Promi
 		// rebuilds the conversation purely from Postgres -> structured transcript
 		// -> injectTranscript. Admin / Coding Chat do NOT pass through this
 		// factory and keep their persistent JSONL SessionManager unchanged.
-		const makeRuntimeSession: DebugSessionFactory = (options) =>
-			(embedBackend ?? backend).createSession({
-				id: options.id,
-				model: options.model,
-				thinkingLevel: options.thinkingLevel,
-				streamOptions: options.streamOptions,
-				customTools: options.customTools,
-				allowedToolNames: options.allowedToolNames,
-				ephemeral: true,
-				...(options.systemPrompt !== undefined || (options.skills?.length ?? 0) > 0
-					? {
-							resourceOverrides: {
-								...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
-								...(options.skills && options.skills.length > 0 ? { skills: options.skills } : {}),
-							},
-						}
-					: {}),
-			});
+		const makeRuntimeSession = createEphemeralSessionFactory(embedBackend ?? backend);
 		// ONE MCP tool factory + ONE PiRuntimeAdapter shared by the Published
 		// (embed) path and the Debug path: "SAME RuntimeSpec → SAME Runtime
 		// Builder → SAME Tool Set". The adapter supplies the frozen built-in

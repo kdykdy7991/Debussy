@@ -16,7 +16,8 @@ export const routerCallUsageSql = `
 		from orchestration_llm_calls
 		where tenant_id=o.tenant_id and router_operation_id=o.id
 	), tokens as (
-		select ${routerKnownCacheReadSql} as reported,
+		select case when usage->'reported' is distinct from 'false'::jsonb then ${routerTokenSql("totalTokens")} end as total,
+		       ${routerKnownCacheReadSql} as reported,
 		       ${routerTokenSql("cacheRead")} as hit,
 		       ${routerTokenSql("input")} as input,
 		       ${routerTokenSql("cacheWrite")} as write
@@ -26,7 +27,7 @@ export const routerCallUsageSql = `
 		       input + hit + write as prompt
 		from tokens
 	)
-	select count(*) as total_calls,
+	select count(*) as total_calls, sum(total) as confirmed_total_tokens,
 	       count(hit) filter (where known_hit) as reported_calls,
 	       sum(hit) filter (where known_hit) as read_tokens,
 	       count(prompt) filter (where known_hit) as cache_reported_calls,

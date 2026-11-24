@@ -27,11 +27,26 @@ import {
 import type { RuntimeScope, ScopeContext } from "../runtime/scope-context.ts";
 import type { LlmCallTrace } from "../types.ts";
 import { EXECUTION_NOT_AUTHORIZED, McpRunGuard } from "./api-key-boundary.ts";
+import { containsKnownSecret } from "./api-key-runs.ts";
+import { ContextDiagnostics } from "./context-folding/diagnostics.ts";
+import { CONTEXT_PROTOCOL_VERSIONS, type ContextProtocolVersion } from "./context-folding/fold-protocol.ts";
+import { type ContextReport, FoldingState } from "./context-folding/folding-state.ts";
+import type { HistoryRef, WithHistoryAccess } from "./context-folding/history-ref.ts";
+import { HistoryRecovery, type RecoveryReport } from "./context-folding/restore-history.ts";
 import type { WorkCredentialBox } from "./credentials.ts";
 import {
 	createRouterExecutionSource,
 	type RouterOperationSealedCredentials,
 } from "./router-operation-credentials.ts";
+import {
+	CONTEXT_BUDGET_EXCEEDED,
+	type ContextBudgetReport,
+	type ContextInheritanceDecision,
+	type ContextProjectionReport,
+	type TaskContextPlan,
+	estimateActualInitialRequest,
+	projectTaskContext,
+} from "./router-task-context.ts";
 
 export interface RouterOperationExecutionRequest {
 	/** Router Operation 标识；同时作为内存会话 id。 */
@@ -42,13 +57,19 @@ export interface RouterOperationExecutionRequest {
 	readonly publishedAppVersionId: string;
 	/** 冻结的 Runtime 配置。 */
 	readonly spec: RuntimeSpec;
+	readonly contextProtocolVersion?: ContextProtocolVersion;
+	readonly withHistoryAccess?: WithHistoryAccess;
+	/** Trusted issuer used by isolated test fixtures until the Handoff consumer exists. */
+	readonly issueHistoryRefs?: (issue: (ref: HistoryRef) => string) => void;
 	readonly sandboxPolicy?: SandboxPolicy;
 	/** 用户输入正文。 */
 	readonly input: string;
 	/** 冻结的结构化上下文。 */
 	readonly context?: PiExecutionContext;
+	readonly contextPlan?: TaskContextPlan;
+	readonly onContextInheritance?: (decision: ContextInheritanceDecision) => Promise<void>;
 	readonly onProgress?: (progress: TranscriptProgress) => void;
-	readonly onLlmTrace?: (trace: LlmCallTrace) => Promise<void>;
+	readonly onLlmTrace?: (trace: LlmCallTrace, counts?: { folded_steps:number; confirmed_restores:number }) => Promise<void>;
 	readonly onSandboxResult?: (result: SandboxExecutionResult) => void;
 	/** Report a failed resource close to the owner of the durable occupancy. */
 	readonly onCleanupUnconfirmed?: (cause: unknown) => void;
@@ -68,9 +89,22 @@ export interface RouterOperationExecutionRequest {
 	readonly authorizeMcpCall?: () => Promise<void>;
 }
 
+export type RouterOperationOutcome = PiExecutionOutcome & {
+	readonly contextReport?: ContextReport & {
+		readonly recovery?: RecoveryReport;
+		readonly budget?: ContextBudgetReport;
+		readonly requests?: ReturnType<ContextDiagnostics["report"]>;
+		readonly budgetChecks?: {
+			readonly projection: ContextProjectionReport;
+			readonly firstRequest?: ContextBudgetReport;
+			readonly failedStage?: "projection" | "first_request";
+		};
+	};
+};
+
 /** Router Operation 归属的执行器。 */
 export interface RouterOperationExecutor {
-	execute(request: RouterOperationExecutionRequest): Promise<PiExecutionOutcome>;
+	execute(request: RouterOperationExecutionRequest): Promise<RouterOperationOutcome>;
 	/** 取消一次正在执行的 Operation；返回是否命中。 */
 	cancel(operationId: string): Promise<boolean>;
 }
@@ -94,6 +128,12 @@ export function createRouterOperationExecutor(deps: {
 			const { operationId } = request;
 			if (request.signal?.aborted) return { status: "cancelled", outputText: "" };
 			if (active.has(operationId)) return { status: "failed", error: "Operation 已在执行" };
+			if (
+				request.contextProtocolVersion !== undefined &&
+				(!CONTEXT_PROTOCOL_VERSIONS.includes(request.contextProtocolVersion) || !request.withHistoryAccess)
+			) {
+				return { status: "failed", error: "INVALID_CAPABILITY_SNAPSHOT" };
+			}
 			const controller = new AbortController();
 			active.set(operationId, controller);
 			const signal = request.signal
@@ -103,6 +143,31 @@ export function createRouterOperationExecutor(deps: {
 			const releaseFatal = guard.onFatal(operationId, () => controller.abort());
 			let runtime: ConversationRuntime | undefined;
 			let sandbox: SandboxExecution | undefined;
+			let folding: FoldingState | undefined;
+			let recovery: HistoryRecovery | undefined;
+			let budget: ContextBudgetReport | undefined;
+			let diagnostics: ContextDiagnostics | undefined;
+			let projectionReport: ContextProjectionReport | undefined;
+			let firstRequest: ContextBudgetReport | undefined;
+			let failedStage: "projection" | "first_request" | undefined;
+			let initialFailure: string | undefined;
+			const withReport = (outcome: PiExecutionOutcome): RouterOperationOutcome => {
+				if (!folding || !runtime) return outcome;
+				try {
+					return {
+						...outcome,
+						contextReport: {
+							...folding.report(outcome.status === "completed" ? outcome.outputText : undefined),
+							recovery: recovery?.report(),
+							...(budget && { budget }),
+							requests: diagnostics?.report(),
+							...(projectionReport && { budgetChecks: { projection: projectionReport, firstRequest, failedStage } }),
+						},
+					};
+				} catch {
+					return outcome;
+				}
+			};
 			try {
 				const hasMcp = request.spec.capabilities.mcpServers.length > 0;
 				const { credentialBox } = deps;
@@ -137,35 +202,130 @@ export function createRouterOperationExecutor(deps: {
 					...(request.trustedIdentity !== undefined ? { trustedIdentity: request.trustedIdentity } : {}),
 					...(credentialSource !== undefined ? { credentialSource } : {}),
 				};
-				const opened = await deps.adapter.open(request.spec, scope);
+				if (request.contextProtocolVersion !== undefined && request.withHistoryAccess) {
+					if (await request.withHistoryAccess(signal, async () => true) !== true) {
+						return { status: "failed", error: EXECUTION_NOT_AUTHORIZED };
+					}
+					const secrets = credentialSource?.boundary?.secrets;
+					diagnostics = new ContextDiagnostics();
+					folding = new FoldingState(
+						request.input,
+						request.context?.history?.transcript?.length ?? 0,
+						request.limits.toolResultMaxBytes,
+						secrets?.length ? (text) => containsKnownSecret(text, secrets) : undefined,
+						diagnostics,
+						request.contextProtocolVersion,
+					);
+					recovery = new HistoryRecovery(request.withHistoryAccess, signal, request.limits.toolResultMaxBytes);
+					const history = recovery;
+					request.issueHistoryRefs?.((ref) => history.issue(ref));
+				}
+				const state = folding;
+				const opened = state && recovery
+					? await deps.adapter.open(request.spec, scope, {
+							folding: state,
+							recovery,
+							diagnostics,
+							...(request.contextPlan && {
+								beforeFirstRequest: (actual) => {
+									if (!budget) return;
+									if (budget.full + budget.index > 0 && !actual.restoreAvailable) {
+										initialFailure = "INVALID_CAPABILITY_SNAPSHOT";
+									} else {
+										budget = estimateActualInitialRequest(actual, request.limits.maxContextTokens, budget);
+										firstRequest = budget;
+										if (budget.reason) {
+											initialFailure = CONTEXT_BUDGET_EXCEEDED;
+											failedStage = "first_request";
+										}
+									}
+									if (initialFailure) throw new Error(initialFailure);
+								},
+							}),
+						})
+					: await deps.adapter.open(request.spec, scope);
 				if (opened.ok) runtime = opened.runtime;
-				if (signal.aborted) return { status: "cancelled", outputText: "" };
+				if (signal.aborted) return withReport({ status: "cancelled", outputText: "" });
 				if (!opened.ok) return { status: "failed", error: opened.reason };
+				let context = request.context;
+				if (request.contextPlan) {
+					if (!recovery || !state || !opened.initialContext) {
+						return withReport({ status: "failed", error: "INVALID_CAPABILITY_SNAPSHOT" });
+					}
+					const issuer = recovery;
+					const projection = await projectTaskContext(
+						request.contextPlan,
+						request.input,
+						opened.initialContext,
+						request.limits.maxContextTokens,
+						(ref) => issuer.issue(ref),
+					);
+					budget = projection.budget;
+					projectionReport = projection.diagnostics;
+					if (signal.aborted) return withReport({ status: "cancelled", outputText: "" });
+					await request.onContextInheritance?.({
+						path: "projection",
+						inheritedHandoffs: projection.history ? projection.budget.full + projection.budget.index : 0,
+						restoreAvailable: opened.initialContext.restoreAvailable,
+						budgetRejection: projection.budget.reason,
+						budget: {
+							initialEstimate: projection.diagnostics.attempts[0]?.estimated ?? null,
+							finalEstimate: projection.budget.estimated,
+							available: projection.budget.budget,
+							contextWindow: projection.budget.contextWindow,
+						},
+						inheritance: projection.diagnostics.inheritance,
+						omittedInheritance: projection.diagnostics.omittedInheritance,
+					});
+					if (!projection.history) {
+						failedStage = "projection";
+						return withReport({ status: "failed", error: CONTEXT_BUDGET_EXCEEDED });
+					}
+					state.setInheritedMessageCount(projection.history.transcript.length);
+					context = { ...context, history: projection.history };
+				}
 				const outcome = await entry.execute(opened.runtime, {
 					identity: { kind: "router_operation", operationId },
 					input: request.input,
-					...(request.context !== undefined ? { context: request.context } : {}),
-					onProgress: request.onProgress,
-					onLlmTrace: request.onLlmTrace,
+					...(context !== undefined ? { context } : {}),
+					onProgress: state
+						? (progress) => {
+								state.observeProgress(progress);
+								request.onProgress?.(progress);
+							}
+						: request.onProgress,
+					onLlmTrace: state
+						? async (trace) => {
+								state.observeTrace(trace);
+								await request.onLlmTrace?.(trace, diagnostics && recovery ? {folded_steps:diagnostics.confirmedSteps, confirmed_restores:recovery.confirmedDeliveries} : undefined);
+							}
+						: request.onLlmTrace,
 					signal,
 					...(request.deadlineMs !== undefined ? { deadlineMs: request.deadlineMs } : {}),
 				});
 				const fatal = guard.take(operationId) ?? sandbox?.failure;
-				if (fatal === undefined) return outcome;
-				return {
+				if (initialFailure) return withReport({ status: "failed", error: initialFailure });
+				if (fatal === undefined) return withReport(outcome);
+				return withReport({
 					status: "failed",
 					error: fatal,
 					...(outcome.usage !== undefined ? { usage: outcome.usage } : {}),
 					...(outcome.llmUsage !== undefined ? { llmUsage: outcome.llmUsage } : {}),
-				};
+				});
 			} catch (error) {
-				if (signal.aborted) return { status: "cancelled", outputText: "" };
-				return { status: "failed", error: error instanceof Error ? error.message : String(error) };
+				if (signal.aborted) return withReport({ status: "cancelled", outputText: "" });
+				return withReport({ status: "failed", error: error instanceof Error ? error.message : String(error) });
 			} finally {
+				recovery?.close();
+				folding?.close();
+				diagnostics?.close();
 				releaseFatal();
 				guard.clear(operationId);
 				controller.abort();
-				const cleanup = await Promise.allSettled([sandbox?.close(), runtime?.close()]);
+				const cleanup = await Promise.allSettled([
+					Promise.resolve().then(() => sandbox?.close()),
+					Promise.resolve().then(() => runtime?.close()),
+				]);
 				active.delete(operationId);
 				for (const result of cleanup) {
 					if (result.status === "rejected") request.onCleanupUnconfirmed?.(result.reason);

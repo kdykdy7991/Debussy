@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { AdminSandboxStatistics } from "@earendil-works/pi-protocol";
 import { z } from "zod";
-import { redact } from "../logging/redact.ts";
+import { redact, redactStructured } from "../logging/redact.ts";
 import type { PostgresClient } from "../persistence/postgres/client.ts";
-import { routerCallUsageSql, routerKnownCacheReadSql, routerTokenSql } from "../persistence/postgres/repositories/router-call-usage.ts";
+import {
+	routerCallUsageSql,
+	routerKnownCacheReadSql,
+	routerTokenSql,
+} from "../persistence/postgres/repositories/router-call-usage.ts";
 import { txRows } from "../persistence/postgres/repositories/tx.ts";
 import type { PublishingRepositories } from "../publishing/repositories.ts";
 import { inspectSandbox, type SandboxConfig } from "../runtime/sandbox.ts";
 import { OrchestrationError } from "./contracts.ts";
-import { directCapabilitiesSchema } from "./router-capability-contracts.ts";
 import { resolveEffectiveCapabilities, saveDirectCapabilities } from "./router-capability.ts";
+import { directCapabilitiesSchema } from "./router-capability-contracts.ts";
 import { operationViewSchema, taskViewSchema } from "./router-contracts.ts";
+import { operationOverview } from "./router-operation-overview.ts";
 import type { RouterRuntime } from "./router-runtime.ts";
 import { routerWorkerHasExited } from "./router-worker-identity.ts";
 
@@ -40,7 +45,10 @@ const queryPage = z
 const taskListPage = z.object({ after: id.optional() }).strict();
 const trajectoryPage = queryPage.extend({
 	kind: z.literal("model").optional(),
-	after: z.string().regex(/^(model|mcp|bash):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/).optional(),
+	after: z
+		.string()
+		.regex(/^(model|mcp|bash):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+		.optional(),
 });
 const executionListQuery = z
 	.object({
@@ -58,9 +66,44 @@ function sandboxTraceText(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	return redact(value)
 		.replace(/\b(?:ak_|oi_|sk-)[\w-]{16,}\b/g, "[REDACTED]")
-		.replace(/\b([\w-]*(?:password|secret|token|api[_-]?key)\s*=\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s;]+)/gi, "$1[REDACTED]")
+		.replace(
+			/\b([\w-]*(?:password|secret|token|api[_-]?key)\s*=\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s;]+)/gi,
+			"$1[REDACTED]",
+		)
 		.slice(0, 4096);
 }
+
+function adminEventPayload(raw: unknown): { payload?: unknown; redacted?: boolean } {
+	if (typeof raw !== "string") return {};
+	try {
+		const { value, redacted } = redactStructured(JSON.parse(raw));
+		return { payload: value, ...(redacted ? { redacted: true } : {}) };
+	} catch {
+		return {};
+	}
+}
+
+const HANDOFF_PROJECTION_SQL = `jsonb_build_object(
+	'schemaVersion', e.payload->'schemaVersion', 'mode', e.payload->'mode',
+	'conclusion', e.payload->'conclusion', 'progress', e.payload->'progress',
+	'evidenceRefs', e.payload->'evidenceRefs', 'openItems', e.payload->'openItems',
+	'constraints', e.payload->'constraints', 'readBackRange', e.payload->'readBackRange',
+	'limitations', e.payload->'limitations', 'flags', e.payload->'flags',
+	'committed', coalesce(o.state='completed' and e.sequence<=o.context_committed_sequence,false)
+)`;
+
+const operationContextSql = `select e.sequence::text,e.event_type as type,e.created_at,
+					case when e.event_type='operation.handoff' then jsonb_build_object(
+						'schemaVersion',e.payload->'schemaVersion','mode',e.payload->'mode',
+						'limitations',e.payload->'limitations','readBackRange',e.payload->'readBackRange',
+						'evidenceRefs',e.payload->'evidenceRefs','committed',
+						coalesce(o.state='completed' and e.sequence<=o.context_committed_sequence,false)
+					) else e.payload end as payload
+				from router_task_events e join router_operations o
+				on o.tenant_id=e.tenant_id and o.task_id=e.task_id and o.id=e.operation_id
+				where e.tenant_id=$1 and e.task_id=$2 and e.operation_id=$3 and not e.public_visible
+					and e.event_type in ('context.fold','context.restore','operation.handoff','context.inheritance')
+				order by e.sequence limit 4`;
 
 export function createRouterAdmin(options: {
 	client: PostgresClient;
@@ -159,6 +202,7 @@ export function createRouterAdmin(options: {
 		);
 		return row.data as AdminSandboxStatistics;
 	}
+
 
 	async function handle(
 		keyIdValue: string,
@@ -295,16 +339,29 @@ export function createRouterAdmin(options: {
 		if (parts.length === 2 && parts[0] === "operations") {
 			const operation = operationViewSchema.parse(await router.operationView({ keyId }, id.parse(parts[1])));
 			const [cache] = await client.run(
-				`select usage.*
+				`select usage.*, o.context_counts,
+					case when o.state='running' then usage.confirmed_total_tokens
+					     else (o.usage->>'total_tokens')::numeric end as overview_tokens,
+					case when jsonb_typeof(o.context_counts->'folded_steps')='number'
+					      and jsonb_typeof(o.context_counts->'confirmed_restores')='number'
+					      and jsonb_typeof(o.context_counts->'inherited_handoffs')='number'
+					     then '[]'::jsonb
+					     else (select jsonb_agg(e) from (${operationContextSql}) e) end as evidence
 				from router_operations o
 				cross join lateral (${routerCallUsageSql}) usage
-				where o.tenant_id=$1 and o.id=$2`,
+				where o.tenant_id=$1 and o.task_id=$2 and o.id=$3`,
 				tenantId,
+				operation.task_id,
 				operation.id,
 			);
 			await auditRead("router_operation", operation.id, "router.operation.read");
 			return {
 				...operation,
+				overview: operationOverview(
+					Array.isArray(cache.evidence) ? cache.evidence : [],
+					cache.context_counts,
+					cache.overview_tokens == null ? null : Number(cache.overview_tokens),
+				),
 				cache_read: {
 					tokens: cache.read_tokens == null ? null : Number(cache.read_tokens),
 					reported_calls: Number(cache.reported_calls),
@@ -312,11 +369,47 @@ export function createRouterAdmin(options: {
 				},
 			};
 		}
+		if (parts.length === 5 && parts[0] === "operations" && parts[2] === "llm-calls" && parts[4] === "context") {
+			if (!/^[1-9]\d{0,9}$/.test(parts[3])) throw notFound();
+			const operationId = id.parse(parts[1]);
+			const callIndex = Number(parts[3]);
+			const [owned] = await client.run(
+				`select o.id from router_operations o
+				join router_tasks t on t.tenant_id=o.tenant_id and t.id=o.task_id
+				where o.tenant_id=$1 and o.id=$2 and t.key_id=$3`,
+				tenantId,
+				operationId,
+				keyId,
+			);
+			if (!owned) throw notFound();
+			const [row] = await client.run(
+				`select call_index,model_provider,model_id,request_payload,created_at,completed_at
+				from orchestration_llm_calls
+				where tenant_id=$1 and router_operation_id=$2 and call_index=$3`,
+				tenantId,
+				operationId,
+				callIndex,
+			);
+			if (!row) throw notFound();
+			const request =
+				row.request_payload === null ? { value: null, redacted: false } : redactStructured(row.request_payload);
+			await auditRead("router_operation", operationId, "router.llm-context.read");
+			return {
+				call_index: Number(row.call_index),
+				model: `${row.model_provider}/${row.model_id}`,
+				started_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+				completed_at: row.completed_at instanceof Date ? row.completed_at.toISOString() : null,
+				request: request.value,
+				redacted: request.redacted,
+				source: "orchestration_llm_calls.request_payload",
+			};
+		}
 		if (parts.length === 3 && parts[0] === "operations" && parts[2] === "trajectory") {
 			const operationId = id.parse(parts[1]);
 			const { after, limit = 50, kind } = trajectoryPage.parse(Object.fromEntries(url.searchParams));
 			const [owned] = await client.run(
-				`select 1 from router_operations o
+				`select o.state,o.task_id,o.operation_sequence,o.capability_snapshot->>'contextProtocolVersion' as protocol_version
+				from router_operations o
 				join router_tasks t on t.tenant_id=o.tenant_id and t.id=o.task_id
 				where o.tenant_id=$1 and o.id=$2 and t.key_id=$3`,
 				tenantId,
@@ -340,11 +433,13 @@ export function createRouterAdmin(options: {
 					       (${routerTokenSql("input")})::float8 as input_tokens,
 					       (${routerTokenSql("output")})::float8 as output_tokens,
 					       (case when ${routerKnownCacheReadSql} then ${routerTokenSql("cacheRead")} end)::float8 as cache_read_tokens,
-					       (${routerTokenSql("cacheWrite")})::float8 as cache_write_tokens,
+					       (case when usage->'cacheWriteReported'='true'::jsonb or (${routerTokenSql("cacheWrite")})>0
+					             then ${routerTokenSql("cacheWrite")} end)::float8 as cache_write_tokens,
 					       (${routerTokenSql("totalTokens")})::float8 as total_tokens,
 					       null::text as bash_command, null::text as bash_output
 					from orchestration_llm_calls
-					cross join lateral (select response_payload->'usage' as usage) normalized
+					cross join lateral (select case when response_payload#>'{usage,reported}' is distinct from 'false'::jsonb
+						then response_payload->'usage' end as usage) normalized
 					where tenant_id=$1 and router_operation_id=$2
 					union all
 					select 'mcp:' || id::text, 'mcp', tool_name, null::integer,
@@ -379,21 +474,66 @@ export function createRouterAdmin(options: {
 				limit + 1,
 				kind === "model",
 			);
+			const contextEvents =
+				after === undefined
+					? await client.run(operationContextSql, tenantId, String(owned.task_id), operationId)
+					: undefined;
+			const inheritance = contextEvents?.find((event) => event.type === "context.inheritance");
+			const handoffEvents =
+				after === undefined
+					? await client.run(
+							`select e.sequence::text,e.operation_id,o.operation_sequence,o.state as operation_state,e.created_at,
+				        ${HANDOFF_PROJECTION_SQL} as payload
+				from router_task_events e join router_operations o
+				on o.tenant_id=e.tenant_id and o.task_id=e.task_id and o.id=e.operation_id
+				where e.tenant_id=$1 and e.task_id=$2 and e.event_type='operation.handoff' and not e.public_visible
+				order by o.operation_sequence,e.sequence limit 200`,
+							tenantId,
+							String(owned.task_id),
+						)
+					: undefined;
 			await auditRead("router_operation", operationId, "router.trajectory.read");
 			return {
 				entries: rows.slice(0, limit).map(({ bash_command, bash_output, ...row }) =>
-					row.kind === "bash" ? {
-						...row,
-						bash: { command: sandboxTraceText(bash_command), output: sandboxTraceText(bash_output) },
-					} : row,
+					row.kind === "bash"
+						? {
+								...row,
+								bash: { command: sandboxTraceText(bash_command), output: sandboxTraceText(bash_output) },
+							}
+						: row,
 				),
 				next_cursor: rows.length > limit ? rows[limit - 1].id : null,
+				...(contextEvents !== undefined && {
+					context: {
+						status: contextEvents.some((event) => event.type === "context.fold")
+							? "recorded"
+							: owned.protocol_version == null
+								? "not_enabled"
+								: owned.state === "running" || owned.state === "queued"
+									? "pending"
+									: "not_recorded",
+						operation_sequence: Number(owned.operation_sequence),
+						events: contextEvents.filter((event) => event.type !== "context.inheritance"),
+						...(inheritance && { inheritance }),
+					},
+				}),
+				...(handoffEvents !== undefined && {
+					handoffs: handoffEvents.map((event) => ({
+						...event,
+						operation_sequence: Number(event.operation_sequence),
+						created_at:
+							event.created_at instanceof Date ? event.created_at.toISOString() : String(event.created_at),
+					})),
+				}),
 			};
 		}
 		if (parts[0] !== "tasks" || (parts.length !== 2 && (parts.length !== 3 || parts[2] !== "history")))
 			throw notFound();
 		const taskId = id.parse(parts[1]);
-		const page = queryPage.parse(Object.fromEntries(url.searchParams));
+		const params = Object.fromEntries(url.searchParams);
+		const operationFilter = parts.length === 3 ? id.optional().parse(params.operation_id) : undefined;
+		if (parts.length === 3) delete params.operation_id;
+		const page = queryPage.parse(params);
 		const limit = page.limit ?? 50;
 		if (parts.length === 2) {
 			const task = taskViewSchema.parse(await router.taskView({ keyId }, taskId, { ...page, limit }));
@@ -446,7 +586,8 @@ export function createRouterAdmin(options: {
 		if (BigInt(after) > 9_223_372_036_854_775_807n)
 			throw new OrchestrationError(400, "INVALID_REQUEST", "分页游标无效");
 		const rows = await client.run(
-			`select e.sequence::text,e.operation_id,e.event_type as type,e.created_at,e.public_visible,
+			`select e.sequence::text,e.operation_id,e.user_input_for_operation_id,e.event_type as type,e.created_at,e.public_visible,
+			e.payload::text as payload,
 			case when e.event_type in ('user.message','assistant.message') then e.payload->>'text'
 			     when e.event_type='operation.failed' then e.payload->'error'->>'code'
 			     when e.event_type='operation.progress' then concat_ws(' · ', e.payload->>'stage',
@@ -460,19 +601,25 @@ export function createRouterAdmin(options: {
 			from router_task_events e join router_tasks t on t.tenant_id=e.tenant_id and t.id=e.task_id and t.key_id=$2
 			left join router_operations o on o.tenant_id=e.tenant_id and o.task_id=e.task_id and o.id=e.operation_id
 			where e.tenant_id=$1 and e.task_id=$3 and e.sequence>$4
+			  and ($6::uuid is null or e.operation_id = $6 or e.user_input_for_operation_id = $6)
 			  and e.event_type <> 'sandbox.execution' order by e.sequence limit $5`,
 			tenantId,
 			keyId,
 			taskId,
 			after,
 			limit + 1,
+			operationFilter ?? null,
 		);
 		await auditRead("router_task", taskId, "router.history.read");
 		return {
-			events: rows.slice(0, limit).map(({ local_result, ...row }) => {
-				if (!local_result) return row;
-				const result = local_result as Record<string, unknown>;
-				return { ...row, local_result: { ...result, output: sandboxTraceText(result.output) } };
+			events: rows.slice(0, limit).map(({ local_result, payload, ...row }) => {
+				const projected = adminEventPayload(payload);
+				const result = local_result ? (local_result as Record<string, unknown>) : undefined;
+				return {
+					...row,
+					...projected,
+					...(result && { local_result: { ...result, output: sandboxTraceText(result.output) } }),
+				};
 			}),
 			next_cursor: rows.length > limit ? rows[limit - 1].sequence : null,
 		};

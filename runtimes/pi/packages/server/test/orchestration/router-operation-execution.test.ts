@@ -7,10 +7,14 @@
  */
 
 import type { ModelRef, SessionSnapshot, ThinkingLevel } from "@earendil-works/pi-protocol";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { PrincipalId, TenantId } from "../../src/publishing/domain/ids.ts";
 import type { RuntimeSpec } from "../../src/publishing/runtime-spec/schema.ts";
-import { createRouterOperationExecutor } from "../../src/orchestration/router-operation-execution.ts";
+import {
+	createRouterOperationExecutor,
+	type RouterOperationExecutionRequest,
+} from "../../src/orchestration/router-operation-execution.ts";
+import { REFOLD_PROTOCOL_VERSION } from "../../src/orchestration/context-folding/fold-protocol.ts";
 import { createPiRuntimeAdapter, type RuntimeSessionOptions } from "../../src/runtime/pi-runtime-adapter.ts";
 import type { PiSessionRuntime, PiSessionRuntimeEvent, PromptInput, SteerInput } from "../../src/types.ts";
 
@@ -126,7 +130,9 @@ const LIMITS = {
 	maxConcurrentTurnsPerConversation: 1,
 };
 
-function createExecutor(): {
+function createExecutor(options?: {
+	readonly configure?: (session: ControllableSession, options: RuntimeSessionOptions) => void;
+}): {
 	executor: ReturnType<typeof createRouterOperationExecutor>;
 	sessions: ControllableSession[];
 	sessionOptions: RuntimeSessionOptions[];
@@ -134,14 +140,21 @@ function createExecutor(): {
 	const sessions: ControllableSession[] = [];
 	const sessionOptions: RuntimeSessionOptions[] = [];
 	const adapter = createPiRuntimeAdapter({
-		createSession: async (options) => {
-			sessionOptions.push(options);
-			const session = new ControllableSession(options.id);
+		createSession: async (sessionConfig) => {
+			sessionOptions.push(sessionConfig);
+			const session = new ControllableSession(sessionConfig.id);
+			options?.configure?.(session, sessionConfig);
 			sessions.push(session);
 			return session;
 		},
 	});
-	return { executor: createRouterOperationExecutor({ adapter }), sessions, sessionOptions };
+	return {
+		executor: createRouterOperationExecutor({
+			adapter,
+		}),
+		sessions,
+		sessionOptions,
+	};
 }
 
 /** 等待异步打开的会话真正开始执行（会话工厂与 open 都是异步的）。 */
@@ -214,5 +227,108 @@ describe("Router Operation 归属执行", () => {
 			spec: { ...SPEC, runtimePolicy: { ...SPEC.runtimePolicy, profile: "full" } } as unknown as RuntimeSpec,
 		});
 		expect(outcome.status).toBe("failed");
+	});
+});
+
+describe("Router Operation ContextReport lifecycle", () => {
+	const enabled: RouterOperationExecutionRequest = {
+		...REQUEST,
+		contextProtocolVersion: REFOLD_PROTOCOL_VERSION,
+		withHistoryAccess: async (_signal, work) => work(async () => undefined),
+	};
+
+	test("requires live history authorization before opening a versioned Session", async () => {
+		const { executor, sessionOptions } = createExecutor();
+		await expect(executor.execute({ ...enabled, withHistoryAccess: undefined })).resolves.toEqual({
+			status: "failed",
+			error: "INVALID_CAPABILITY_SNAPSHOT",
+		});
+		await expect(executor.execute({ ...enabled, withHistoryAccess: async () => undefined })).resolves.toEqual({
+			status: "failed", error: "EXECUTION_NOT_AUTHORIZED",
+		});
+		expect(sessionOptions).toHaveLength(0);
+	});
+
+	test.each([
+		"completed",
+		"execution-failed",
+		"cancelled",
+		"deadline",
+		"open-failed",
+		"close-failed",
+		"report-failed",
+	])("releases state and keeps existing outcome semantics for %s", async (scenario) => {
+		const lifecycle: string[] = [];
+		const unconfirmed = vi.fn();
+		const { executor, sessions, sessionOptions } = createExecutor({
+			configure: (session, { routerContext }) => {
+				const routerFolding = routerContext?.folding;
+				if (!routerFolding) throw new Error("expected a FoldingState");
+				const originalReport = routerFolding.report.bind(routerFolding);
+				const originalClose = routerFolding.close.bind(routerFolding);
+				vi.spyOn(routerFolding, "report").mockImplementationOnce((output) => {
+					lifecycle.push("report");
+					if (scenario === "report-failed") throw new Error("fixture report failure");
+					return originalReport(output);
+				});
+				vi.spyOn(routerFolding, "close").mockImplementationOnce(() => {
+					lifecycle.push("clear");
+					originalClose();
+				});
+				vi.spyOn(session, "dispose").mockImplementationOnce(async () => {
+					lifecycle.push("dispose");
+					if (scenario === "close-failed") throw new Error("fixture dispose failure");
+				});
+				if (scenario === "open-failed") throw new Error("fixture open failure");
+				if (scenario === "execution-failed")
+					vi.spyOn(session, "prompt").mockRejectedValueOnce(new Error("fixture prompt failure"));
+			},
+		});
+		const outcomePromise = executor.execute({
+			...enabled,
+			deadlineMs: scenario === "deadline" ? 30 : undefined,
+			onCleanupUnconfirmed: unconfirmed,
+		});
+		if (!["open-failed", "execution-failed"].includes(scenario)) {
+			await waitFor(() => sessions[0]?.prompts.length > 0);
+			if (scenario === "cancelled") await executor.cancel(REQUEST.operationId);
+			else if (scenario !== "deadline") sessions[0].complete("final business text");
+		}
+		const outcome = await outcomePromise;
+		expect(outcome.status).toBe(
+			["open-failed", "execution-failed"].includes(scenario)
+				? "failed"
+				: scenario === "cancelled" || scenario === "deadline"
+					? "cancelled"
+					: "completed",
+		);
+		expect(lifecycle).toEqual(scenario === "open-failed" ? ["clear"] : ["report", "clear", "dispose"]);
+		if (scenario === "report-failed" || scenario === "open-failed") expect(outcome.contextReport).toBeUndefined();
+		else
+			expect(outcome.contextReport).toMatchObject({
+				protocolVersion: REFOLD_PROTOCOL_VERSION,
+				finalAssistant: { status: "unknown" },
+			});
+		expect(unconfirmed).toHaveBeenCalledTimes(scenario === "close-failed" ? 1 : 0);
+		const raw = [{ role: "user" as const, content: enabled.input, timestamp: 1 }];
+		expect(sessionOptions[0].routerContext?.folding?.render(raw)).toBe(raw);
+		expect(await executor.cancel(REQUEST.operationId)).toBe(false);
+	});
+
+	test("parallel Operations own independent FoldingState objects and reports", async () => {
+		const { executor, sessions, sessionOptions } = createExecutor();
+		const first = executor.execute(enabled);
+		const second = executor.execute({ ...enabled, operationId: "op-0002", input: "other input" });
+		await waitFor(() => sessions.length === 2 && sessions.every((session) => session.prompts.length === 1));
+		const [a, b] = sessionOptions.map(({ routerContext }) => routerContext?.folding);
+		expect(a).toBeDefined();
+		expect(b).toBeDefined();
+		expect(a).not.toBe(b);
+		a?.render([]);
+		sessions[0].complete("one");
+		sessions[1].complete("two");
+		const [one, two] = await Promise.all([first, second]);
+		expect(one.contextReport?.folding.degradedReason).toBe("input_anchor_mismatch");
+		expect(two.contextReport?.folding.degradedReason).toBeUndefined();
 	});
 });

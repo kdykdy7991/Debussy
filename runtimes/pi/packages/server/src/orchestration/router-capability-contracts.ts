@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTEXT_PROTOCOL_VERSIONS, type ContextProtocolVersion } from "./context-folding/fold-protocol.ts";
 import { ROUTER_TIME_BUDGETS } from "./router-contracts.ts";
 
 /** Three-state scope persisted on aaas_api_keys.router_capability_scope. */
@@ -68,6 +69,7 @@ export const directCapabilitiesSchema = z
 		local_tools: localToolsSchema.optional(),
 		skills: z.array(directCapabilitySkillSchema).max(32),
 		execution_policy: routerExecutionPolicySchema,
+		context_protocol_version: z.enum(CONTEXT_PROTOCOL_VERSIONS).optional(),
 	})
 	.strict();
 export type DirectCapabilities = z.infer<typeof directCapabilitiesSchema>;
@@ -123,6 +125,7 @@ export interface RouterEffectiveCapabilities {
 	readonly orchestrationVersionId: string | null;
 	readonly model: { readonly provider: string; readonly modelId: string; readonly parameters: Record<string, unknown> };
 	readonly executionPolicy: z.infer<typeof routerExecutionPolicySchema>;
+	readonly contextProtocolVersion?: ContextProtocolVersion;
 	readonly servers: readonly RouterEffectiveServer[];
 	readonly localTools?: readonly "bash"[];
 	readonly skills: readonly (z.infer<typeof directCapabilitySkillSchema> & { readonly sourceHash: string })[];
@@ -131,6 +134,7 @@ export interface RouterEffectiveCapabilities {
 /** Frozen per-Operation snapshot. Version 2 is distinct from the legacy Run snapshot. */
 export interface RouterCapabilitySnapshot {
 	readonly version: 2;
+	readonly contextProtocolVersion?: ContextProtocolVersion;
 	readonly keyId: string;
 	readonly capabilityRevision: number;
 	readonly source: "router" | "legacy";
@@ -171,6 +175,7 @@ const snapshotTool = z
 export const routerCapabilitySnapshotSchema = z
 	.object({
 		version: z.literal(2),
+		contextProtocolVersion: z.enum(CONTEXT_PROTOCOL_VERSIONS).optional(),
 		keyId: z.string().uuid(),
 		capabilityRevision: z.number().int().min(1),
 		source: z.enum(["router", "legacy"]),

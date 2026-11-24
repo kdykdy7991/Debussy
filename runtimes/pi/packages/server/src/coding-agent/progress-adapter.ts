@@ -30,19 +30,20 @@ import type {
 	TranscriptProgress,
 } from "@earendil-works/pi-protocol";
 import { imageProvenance } from "@earendil-works/pi-protocol";
+import { isToolResultTruncated } from "../orchestration/context-folding/recovery-content.ts";
 
 /** Listeners receive one normalised `TranscriptProgress` per AgentSession event. */
 export type ProgressListener = (progress: TranscriptProgress) => void;
 
 /** Convert an AgentSession event stream into a `TranscriptProgress` stream. */
-export function subscribeToAgentSession(session: AgentSession, listener: ProgressListener): () => void {
+export function subscribeToAgentSession(session: AgentSession, listener: ProgressListener, routerHistory = false): () => void {
 	return session.subscribe((event) => {
-		const progress = convertEvent(event);
+		const progress = convertEvent(event, routerHistory);
 		if (progress) listener(progress);
 	});
 }
 
-function convertEvent(event: AgentSessionEvent): TranscriptProgress | null {
+function convertEvent(event: AgentSessionEvent, routerHistory = false): TranscriptProgress | null {
 	switch (event.type) {
 		case "message_start": {
 			if (!isAssistantMessage(event.message)) return null;
@@ -111,18 +112,17 @@ function convertEvent(event: AgentSessionEvent): TranscriptProgress | null {
 					Date.now(),
 				),
 			} as TranscriptProgress;
-		case "tool_execution_end":
+		case "tool_execution_end": {
+			const item = toolItem(event.toolCallId, event.toolName, extractToolContent(event.result), undefined,
+				event.isError ? "error" : "complete", Date.now());
+			const truncated = routerHistory && event.result && isToolResultTruncated(event.toolName, {
+				content: event.result.content ?? [], details: event.result.details,
+			});
 			return {
 				type: "item_finished",
-				item: toolItem(
-					event.toolCallId,
-					event.toolName,
-					extractToolContent(event.result),
-					undefined,
-					event.isError ? "error" : "complete",
-					Date.now(),
-				),
+				item: truncated ? { ...item, details: { resultTruncated: true } } : item,
 			} as TranscriptProgress;
+		}
 		default:
 			return null;
 	}
@@ -305,7 +305,7 @@ function assistantMessageId(message: AssistantMessage): string {
 }
 
 function toProtocolUsage(usage: AssistantMessage["usage"]): AssistantTranscriptItem["usage"] {
-	if (!usage) return undefined;
+	if (!usage || ("reported" in usage && usage.reported === false)) return undefined;
 	return {
 		input: usage.input,
 		output: usage.output,

@@ -115,6 +115,7 @@ interface TraceCall {
 	readonly model: string;
 	status: TurnLlmCallStatus;
 	usage: TraceUsage | undefined;
+	usageUnavailable?: boolean;
 	timing: LlmCallTiming | undefined;
 }
 
@@ -208,11 +209,13 @@ export function createLlmUsageCollector(): {
 			const message = trace.message;
 			callIndexByIdentity.set(assistantIdentity(message.timestamp), trace.callIndex);
 			const status = statusFromMessage(message as { readonly stopReason?: string });
-			const usage = traceUsage(message.usage);
+			const usageUnavailable = message.usage !== undefined && "reported" in message.usage && message.usage.reported === false;
+			const usage = usageUnavailable ? undefined : traceUsage(message.usage);
 			const existing = traceCalls.get(trace.callIndex);
 			if (existing !== undefined) {
 				existing.status = status;
 				existing.usage = usage;
+				existing.usageUnavailable = usageUnavailable;
 				// A response with no timing (e.g. a legacy/injected trace) must not
 				// overwrite timing already captured for the same callIndex.
 				if (trace.timing !== undefined) existing.timing = trace.timing;
@@ -222,6 +225,7 @@ export function createLlmUsageCollector(): {
 					model: message.responseModel ?? `${trace.model.provider}/${trace.model.id}`,
 					status,
 					usage,
+					usageUnavailable,
 					timing: trace.timing,
 				});
 			}
@@ -248,7 +252,7 @@ export function createLlmUsageCollector(): {
 				// usage; a reported zero from the provider is authoritative.
 				const usage: TraceUsage | undefined =
 					traceUsageData ??
-					(progress !== undefined
+					(progress !== undefined && !traceCall.usageUnavailable
 						? {
 								input: progress.input,
 								output: progress.output,

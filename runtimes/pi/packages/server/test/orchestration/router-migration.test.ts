@@ -432,13 +432,43 @@ describe.skipIf(!pgUp)("Router V1 migration from the pre-Router baseline", () =>
 		expect(appliedBaseline).toHaveLength(34);
 		expect(appliedBaseline.at(-1)).toBe(LEGACY_LAST);
 		expect(appliedRouter).toEqual([
-			"0035_router_v1.sql", "0036_router_local_tool_events.sql", "0037_router_sandbox_execution.sql",
+			"0035_router_v1.sql",
+			"0036_router_local_tool_events.sql",
+			"0037_router_sandbox_execution.sql",
+			"0038_context_management.sql",
+			"0039_router_context_inheritance.sql",
+			"0040_router_live_context_counts.sql",
 		]);
 		expect((await runMigrations(client)).applied).toEqual([]);
 		const versions = (await client.run("select version from _migrations order by version")).map((row) =>
 			String(row.version),
 		);
-		expect(versions).toHaveLength(37);
+		expect(versions).toHaveLength(40);
+	});
+
+	test("context management events require an internal Operation and preserve the sandbox constraint", async () => {
+		const taskId = await makeTask();
+		const operationId = await makeOperation(taskId, 1, "queued");
+		const insert = async (type: string, visible: boolean, operation: string | null, payload = {}) => client.run(
+			`insert into router_task_events(id,tenant_id,task_id,operation_id,sequence,event_type,public_visible,payload)
+			 values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
+			randomUUID(), tenantId, taskId, operation, await nextEventSequence(taskId), type, visible, payload,
+		);
+		for (const type of ["operation.handoff", "context.fold", "context.restore", "context.inheritance"]) {
+			await expectCode(insert(type, true, operationId), "23514");
+			await expectCode(insert(type, false, null), "23514");
+			await insert(type, false, operationId);
+		}
+		await expectCode(insert("operation.handoff", false, operationId), "23505");
+		await expectCode(insert("context.inheritance", false, operationId), "23505");
+		const time = "2026-11-20T00:00:00.000Z";
+		await insert("sandbox.execution", false, operationId,
+			{ status: "success", startedAt: time, endedAt: time, durationMs: 0, reason: null });
+		await expectCode(insert("sandbox.execution", false, operationId), "23514");
+		expect(await client.run("select event_type from router_task_public_events where tenant_id=$1 and task_id=$2",
+			tenantId, taskId)).not.toEqual(expect.arrayContaining([expect.objectContaining({
+			event_type: expect.stringMatching(/handoff|context\.(fold|restore|inheritance)|sandbox/),
+		})]));
 	});
 
 	test("Bash history requires protected local provenance while MCP history remains valid", async () => {

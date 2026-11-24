@@ -217,7 +217,7 @@ function sanitizeJson(value: unknown, seen = new WeakSet<object>()): unknown {
 }
 
 function toProtocolUsage(usage: Usage | undefined): AssistantTranscriptItem["usage"] {
-	if (!usage) return undefined;
+	if (!usage || ("reported" in usage && usage.reported === false)) return undefined;
 	return {
 		input: usage.input,
 		output: usage.output,

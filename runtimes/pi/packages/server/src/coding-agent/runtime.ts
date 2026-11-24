@@ -32,6 +32,8 @@ import type {
 } from "../types.ts";
 import { toAgentMessages } from "./history-mapper.ts";
 import { subscribeToAgentSession } from "./progress-adapter.ts";
+import { RESTORE_HISTORY_TOOL } from "../orchestration/context-folding/recovery-content.ts";
+import type { RouterContext } from "../orchestration/context-folding/restore-history.ts";
 import { buildSessionSnapshot, type RuntimeHints } from "./snapshot-adapter.ts";
 
 const THINKING_LEVELS = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -84,17 +86,40 @@ export class CodingAgentPiSessionRuntime implements PiSessionRuntime {
 	 * dropped records. Never reset it here; the Turn id is part of the key.
 	 */
 	private llmCallCounter = 0;
+	private readonly routerContext?: RouterContext;
 
-	constructor(agentSession: AgentSession, onDisposed?: () => void, ephemeral = false) {
+	constructor(
+		agentSession: AgentSession, onDisposed?: () => void, ephemeral = false,
+		routerContext?: RouterContext,
+	) {
 		this.agentSession = agentSession;
 		this.onDisposed = onDisposed;
 		this.ephemeral = ephemeral;
+		this.routerContext = routerContext;
+		const { recovery, diagnostics } = routerContext ?? {};
+		const observedRestores = new WeakSet();
 		this.unsubscribeAgent = subscribeToAgentSession(agentSession, (progress) => {
 			this.emitProgress(progress);
-		});
+		}, recovery !== undefined);
 		// Mirror queue updates as snapshot ticks so the UI can show pending
 		// steering messages without waiting for a turn boundary.
 		this.unsubscribeQueue = agentSession.subscribe((event) => {
+			if (event.type === "compaction_start" || event.type === "compaction_end") diagnostics?.observeOverflow(event);
+			if (event.type === "message_end" && event.message.role === "assistant") diagnostics?.nativeResponse(event.message);
+			if (recovery && event.type === "turn_end") {
+				// Pi has applied extension result hooks and appended the native messages.
+				for (const result of event.toolResults) {
+					if (result.toolName === RESTORE_HISTORY_TOOL && !observedRestores.has(result)) {
+						observedRestores.add(result);
+						const response = event.message;
+						const index = response.role === "assistant" ? diagnostics?.callIndex(response) ?? null : null;
+						const tools = response.role === "assistant" ? response.content.filter((part) => part.type === "toolCall") : [];
+						const toolIndex = tools.findIndex((part) => part.id === result.toolCallId && part.name === result.toolName);
+						recovery.observeResult(result.toolCallId, result.content, result.isError, index,
+							toolIndex >= 0 && tools.filter((part) => part.id === result.toolCallId).length === 1 ? toolIndex : null);
+					}
+				}
+			}
 			if (event.type === "queue_update" && event.steering.length > 0) {
 				this.emitSnapshot();
 			}
@@ -137,8 +162,24 @@ export class CodingAgentPiSessionRuntime implements PiSessionRuntime {
 			const attachments = this.attachmentOptions(input.attachments);
 			const contextBlocks = this.contextBlocks(input.retrieval);
 			const originalStream = this.agentSession.agent.streamFunction;
-			if (input.onLlmTrace) {
+			const originalConvert = this.agentSession.agent.convertToLlm;
+			const { beforeFirstRequest, diagnostics } = this.routerContext ?? {};
+			if (diagnostics) {
+				this.agentSession.agent.convertToLlm = async (messages) => {
+					const converted = await originalConvert(messages);
+					diagnostics.observeConversion(messages, converted);
+					return converted;
+				};
+			}
+			if (input.onLlmTrace || beforeFirstRequest || diagnostics) {
 				this.agentSession.agent.streamFunction = async (model, context, options) => {
+					if (this.llmCallCounter === 0) beforeFirstRequest?.({
+						...context,
+						tools: context.tools ?? [],
+						contextWindow: model.contextWindow,
+						maxTokens: options?.maxTokens ?? model.maxTokens,
+						restoreAvailable: context.tools?.some((tool) => tool.name === RESTORE_HISTORY_TOOL) ?? false,
+					});
 					const index = ++this.llmCallCounter;
 					const modelRef = { provider: model.provider, id: model.id };
 					try {
@@ -152,6 +193,7 @@ export class CodingAgentPiSessionRuntime implements PiSessionRuntime {
 					// for the duration; wall-clock stamps are observations for display.
 					const startedAtMs = Date.now();
 					const monotonicStartMs = performance.now();
+					diagnostics?.dispatch(index, context.messages);
 					const stream = await originalStream(model, context, options);
 					let recorded = false;
 					let firstOutputAtMs: number | undefined;
@@ -194,6 +236,7 @@ export class CodingAgentPiSessionRuntime implements PiSessionRuntime {
 									const message = await target.result();
 									if (!recorded) {
 										recorded = true;
+										diagnostics?.response(index, message);
 										const endedAtMs = Date.now();
 										const timing = {
 											startedAtMs,
@@ -232,6 +275,7 @@ export class CodingAgentPiSessionRuntime implements PiSessionRuntime {
 				});
 			} finally {
 				this.agentSession.agent.streamFunction = originalStream;
+				if (diagnostics) this.agentSession.agent.convertToLlm = originalConvert;
 			}
 		});
 	}

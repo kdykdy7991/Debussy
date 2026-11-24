@@ -15,6 +15,8 @@ import type {
 import type { CitationService } from "./citations/service.ts";
 import type { PiServerError } from "./errors.ts";
 import type { PiServerListener } from "./listener.ts";
+import type { RouterModelOptions } from "./model-parameters.ts";
+import type { RouterContext } from "./orchestration/context-folding/restore-history.ts";
 import type { AttachmentStore } from "./uploads/store.ts";
 import type { LiveSpeechManager } from "./voice/live/live-speech-manager.ts";
 import type { SpeechManager } from "./voice/speech-manager.ts";
@@ -178,6 +180,7 @@ export interface CreateSessionOptions {
 	model?: ModelRef;
 	thinkingLevel?: ThinkingLevel;
 	streamOptions?: Pick<SimpleStreamOptions, "temperature" | "samplingParams" | "maxTokens" | "thinkingBudgets">;
+	routerModelOptions?: RouterModelOptions;
 	/** Frozen external Tool definitions (MCP), added alongside Pi's built-in coding tools. */
 	customTools?: readonly ToolDefinition[];
 	/** Exact built-in allowlist. Omitted uses native Pi defaults. Empty denies all built-ins. */
@@ -189,10 +192,12 @@ export interface CreateSessionOptions {
 	 * skills, so a session only ever sees its published revision's snapshot.
 	 */
 	resourceOverrides?: {
-		/** Frozen PublishedAppVersion prompt. */
+		/** Effective system prompt assembled from the frozen runtime configuration. */
 		systemPrompt?: string;
 		/** Bound & materialized Skill revisions (filePath/baseDir under the runtime dir). */
 		skills?: readonly MaterializedSkill[];
+		/** Router Operation state, scoped to this temporary session. */
+		routerContext?: RouterContext;
 	};
 }
 

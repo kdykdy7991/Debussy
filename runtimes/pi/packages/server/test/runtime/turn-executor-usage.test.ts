@@ -379,6 +379,18 @@ describe("createLlmUsageCollector · failed / aborted / retry records", () => {
 		expect(result?.total.totalTokens).toBe(USAGE.totalTokens);
 	});
 
+	it("excludes marked provider placeholders while retaining a reported zero", () => {
+		const collector = createLlmUsageCollector();
+		const zero = { ...USAGE, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+		const placeholder = { ...zero, reported: false as const };
+		collector.observeTrace(request(1));
+		collector.observeTrace(responseWith(1, "aborted", placeholder));
+		collector.observeTrace(request(2));
+		collector.observeTrace(responseWith(2, "aborted", zero));
+		expect(collector.result()?.calls.map(({ usageReported }) => usageReported)).toEqual([false, true]);
+		expect(collector.result()?.partial).toBe(true);
+	});
+
 	it("sums each retry attempt separately when each reported usage", () => {
 		const collector = createLlmUsageCollector();
 		collector.observeTrace(request(1));

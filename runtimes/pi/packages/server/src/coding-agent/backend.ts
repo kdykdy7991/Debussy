@@ -18,11 +18,14 @@
  */
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	type AgentSession,
 	type AgentSessionServices,
 	createAgentSessionFromServices,
 	createAgentSessionServices,
+	createCodingTools,
+	createReadOnlyTools,
 	createSyntheticSourceInfo,
 	DefaultResourceLoader,
 	SessionManager,
@@ -30,6 +33,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ModelMetadata, ModelRef, SessionSummary, ThinkingLevel } from "@earendil-works/pi-protocol";
 import { PiServerError } from "../errors.ts";
+import { bindRouterModelOptions } from "../model-parameters.ts";
+import { RESTORE_HISTORY_TOOL } from "../orchestration/context-folding/recovery-content.ts";
+import { createRestoreHistoryTool, type RouterContext } from "../orchestration/context-folding/restore-history.ts";
+import type { RuntimeSessionFactory } from "../runtime/pi-runtime-adapter.ts";
 import type { CreateSessionOptions, MaterializedSkill, PiSessionBackend, PiSessionRuntime } from "../types.ts";
 import { CodingAgentPiSessionRuntime } from "./runtime.ts";
 
@@ -53,6 +60,30 @@ interface SessionFileRecord {
 	updatedAt: number;
 	name?: string;
 	cwd: string;
+}
+
+/** Map the shared Runtime adapter to the backend's per-session resource overrides. */
+export function createEphemeralSessionFactory(backend: Pick<PiSessionBackend, "createSession">): RuntimeSessionFactory {
+	return ({ id, model, thinkingLevel, streamOptions, routerModelOptions, customTools, allowedToolNames, systemPrompt, skills, routerContext }) =>
+		backend.createSession({
+			id,
+			model,
+			thinkingLevel,
+			streamOptions,
+			routerModelOptions,
+			customTools,
+			allowedToolNames,
+			ephemeral: true,
+			...(systemPrompt !== undefined || skills?.length || routerContext
+				? {
+						resourceOverrides: {
+							...(systemPrompt !== undefined ? { systemPrompt } : {}),
+							...(skills?.length ? { skills } : {}),
+							...(routerContext ? { routerContext } : {}),
+						},
+					}
+				: {}),
+		});
 }
 
 /**
@@ -131,7 +162,9 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 	private async buildOverriddenServices(
 		overrides: NonNullable<CreateSessionOptions["resourceOverrides"]>,
 		cwd: string,
+		canRestore: () => boolean,
 	): Promise<AgentSessionServices> {
+		const folding = overrides.routerContext?.folding;
 		const skills = (overrides.skills ?? []).map<Skill>((materialized: MaterializedSkill) => ({
 			name: materialized.name,
 			description: materialized.description,
@@ -161,6 +194,15 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 			noThemes: true,
 			noContextFiles: true,
 			systemPrompt: overrides.systemPrompt,
+			extensionFactories: folding
+				? [
+						(api) => {
+							api.on("context", (event) => ({
+								messages: canRestore() ? folding.render(event.messages) : folding.withoutRecovery(event.messages),
+							}));
+						},
+					]
+				: undefined,
 			// This is a replacement, not a merge: even explicitly configured
 			// machine-local skills must never become visible to a published app,
 			// and extension skill paths cannot re-inject after this override runs.
@@ -224,7 +266,32 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 			throw new PiServerError("invalid_request", `Backend failed to allocate a session file for ${options.id}`);
 		}
 		const model = options.model ? this.resolveModel(options.model) : undefined;
-		const customTools = options.customTools === undefined ? undefined : [...options.customTools];
+		const routerModel = model && options.routerModelOptions ? bindRouterModelOptions(model, options.routerModelOptions) : undefined;
+		if (routerModel === null) throw new PiServerError("invalid_request", "INVALID_CAPABILITY_SNAPSHOT");
+		const streamOptions = routerModel ? { ...options.streamOptions, ...routerModel.streamOptions } : options.streamOptions;
+		const context = options.resourceOverrides?.routerContext;
+		let customTools = options.customTools === undefined ? undefined : [...options.customTools];
+		let session: AgentSession | undefined;
+		let services: AgentSessionServices;
+		const extensionConflict = () => services.resourceLoader.getExtensions().extensions.some(
+			(extension) => extension.tools.has(RESTORE_HISTORY_TOOL),
+		);
+		const restoreTool = context && createRestoreHistoryTool(context.recovery, (step) =>
+			session ? context.folding.readStep(step, session.agent.state.messages) : { status: "mapping_invalid" },
+			() => canRestore(),
+		);
+		const canRestore = (): boolean => session !== undefined && !extensionConflict() &&
+			session.getToolDefinition(RESTORE_HISTORY_TOOL) === restoreTool &&
+			session.getActiveToolNames().includes(RESTORE_HISTORY_TOOL);
+		services = options.resourceOverrides
+			? await this.buildOverriddenServices(options.resourceOverrides, cwd, canRestore)
+			: this.services;
+		if (restoreTool) {
+			if (!options.ephemeral || !options.allowedToolNames || options.allowedToolNames.includes(RESTORE_HISTORY_TOOL) ||
+				[...(customTools ?? []), ...createCodingTools(cwd), ...createReadOnlyTools(cwd)].some((tool) => tool.name === RESTORE_HISTORY_TOOL) ||
+				extensionConflict()) throw new PiServerError("invalid_request", "INVALID_CAPABILITY_SNAPSHOT");
+			customTools = [...(customTools ?? []), restoreTool];
+		}
 		// Pi's SDK uses a single allowlist. Only include MCP names with registered
 		// definitions, and preserve an explicit empty list to suppress Pi defaults.
 		const tools =
@@ -232,13 +299,11 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 				? undefined
 				: [...new Set([...options.allowedToolNames, ...(customTools ?? []).map((tool) => tool.name)])];
 		const result = await createAgentSessionFromServices({
-			services: options.resourceOverrides
-				? await this.buildOverriddenServices(options.resourceOverrides, cwd)
-				: this.services,
+			services,
 			sessionManager,
-			model: model as never,
+			model: (routerModel?.model ?? model) as never,
 			thinkingLevel: options.thinkingLevel as ThinkingLevel | undefined,
-			streamOptions: options.streamOptions,
+			streamOptions,
 			customTools,
 			tools,
 			sessionStartEvent: {
@@ -246,14 +311,25 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 				reason: "new",
 			},
 		});
-		const session = result.session;
+		session = result.session;
+		if (restoreTool && !canRestore()) {
+			session.dispose();
+			throw new PiServerError("invalid_request", "INVALID_CAPABILITY_SNAPSHOT");
+		}
 		// Phase-3 (Debussy): ephemeral Published/Debug sessions gate Pi's automatic
 		// THRESHOLD compaction so Pi never auto-compacts the Working Context
 		// behind Debussy (overflow recovery stays on as the emergency fallback).
 		if (options.ephemeral === true) {
 			session.settingsManager.setRuntimeCompactionMode("overflow-only");
 		}
-		const wrapper = this.registerLive(options.id, session, options.ephemeral === true);
+		context?.onSessionReady?.({
+			systemPrompt: options.resourceOverrides?.systemPrompt ?? session.agent.state.systemPrompt,
+			tools: session.agent.state.tools,
+			contextWindow: session.model?.contextWindow,
+			maxTokens: streamOptions?.maxTokens ?? session.model?.maxTokens,
+			restoreAvailable: canRestore(),
+		});
+		const wrapper = this.registerLive(options.id, session, options.ephemeral === true, context);
 		if (sessionFile !== undefined) this.sessionFileById.set(options.id, sessionFile);
 		return wrapper;
 	}
@@ -290,7 +366,7 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 	 * AgentSession. The wrapper notifies us when the owning session manager
 	 * disposes it, at which point the entry drops from the live registry.
 	 */
-	private registerLive(id: string, session: AgentSession, ephemeral = false): CodingAgentPiSessionRuntime {
+	private registerLive(id: string, session: AgentSession, ephemeral = false, context?: RouterContext): CodingAgentPiSessionRuntime {
 		const wrapper = new CodingAgentPiSessionRuntime(
 			session,
 			() => {
@@ -299,6 +375,7 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 				}
 			},
 			ephemeral,
+			context,
 		);
 		this.liveRuntimes.set(id, wrapper);
 		return wrapper;
@@ -376,7 +453,7 @@ export class CodingAgentPiSessionBackend implements PiSessionBackend {
 		});
 	}
 
-	private resolveModel(model: ModelRef): unknown {
+	private resolveModel(model: ModelRef): Model<Api> {
 		const found = this.services.modelRuntime.getModel(model.provider, model.id);
 		if (!found) {
 			throw new PiServerError("not_found", `Model not available: ${model.provider}/${model.id}`);

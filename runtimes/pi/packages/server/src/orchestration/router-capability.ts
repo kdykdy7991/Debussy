@@ -406,6 +406,7 @@ export async function resolveEffectiveCapabilities(options: {
 			parameters: direct.model.parameters as Record<string, unknown>,
 		},
 		executionPolicy: direct.execution_policy,
+		...(direct.context_protocol_version && { contextProtocolVersion: direct.context_protocol_version }),
 		...(direct.local_tools?.length ? { localTools: direct.local_tools } : {}),
 		servers,
 		skills,
@@ -416,10 +417,12 @@ export async function resolveEffectiveCapabilities(options: {
 export function buildRouterCapabilitySnapshot(options: {
 	readonly keyId: string;
 	readonly effective: RouterEffectiveCapabilities;
+	readonly contextProtocolVersion?: RouterCapabilitySnapshot["contextProtocolVersion"];
 }): { readonly snapshot: RouterCapabilitySnapshot; readonly digest: string } {
 	const { effective } = options;
 	const snapshot: RouterCapabilitySnapshot = {
 		version: 2,
+		...(options.contextProtocolVersion && { contextProtocolVersion: options.contextProtocolVersion }),
 		keyId: options.keyId,
 		capabilityRevision: effective.capabilityRevision,
 		source: effective.source,
