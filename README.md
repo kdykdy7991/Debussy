@@ -22,7 +22,7 @@ Debussy 是一个组件化、由多家模块组成的 AI 代理工作区。
 - `packages/avatar` — `@skdy/avatar` 框架无关的 Avatar 控制器与适配器
 - `services/voice` — Python 语音服务
 - `runtimes/pi` — agent runtime 子树
-- `docs/` — 设计计划、ADR 与 handoff 记录
+- `docs/` — 项目开发与运维文档，见 [`docs/README.md`](./docs/README.md)
 
 ## 展望
 

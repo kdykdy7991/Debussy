@@ -72,7 +72,7 @@ bash scripts/verify-publishing-browser.sh
 - 确认当前线上版本和计划发布版本。
 - 确认数据库备份、迁移前置条件和恢复方式。
 - 确认配置和密钥通过安全渠道提供，不进入仓库、命令记录或日志。
-- 记录发布前 [`METRICS.md`](./METRICS.md) 基线。
+- 记录发布前可用的监控基线。
 - 确认监控、日志、告警和负责人在线。
 - 向受影响人员发送发布窗口、影响和回滚条件。
 
@@ -80,7 +80,7 @@ bash scripts/verify-publishing-browser.sh
 
 - PostgreSQL 数据保存在 Docker 命名卷 `pi-admin-dev-postgres`，是当前需要备份和验证恢复的主要持久数据。
 - Redis 配置为不生成 RDB、不启用 AOF，只承担可丢失的短期状态；重启后应通过重新建连恢复，不纳入数据备份。
-- 管理员令牌、Embed 签名密钥、subject pepper 和 bootstrap Tenant ID 默认保存在 `runtimes/pi/.pi/admin-dev/`；它们属于敏感恢复材料，备份时必须加密并限制访问。
+- 管理员令牌、Embed 签名密钥、subject pepper、bootstrap Tenant ID 和 MCP Secret 主密钥（`mcp-secret-master-key`）默认保存在 `runtimes/pi/.pi/admin-dev/`；它们属于敏感恢复材料，备份时必须加密并限制访问。缺少 MCP Secret 主密钥将无法解密已存储的 MCP Secret。
 - `.env.web.local` 是机器配置，不提交 Git；迁移或恢复时应从安全配置源重建。
 - 当前仓库尚无正式备份脚本；需按已确认的 24 小时 RPO 固化 `pg_dump`/恢复和敏感状态目录备份步骤。
 

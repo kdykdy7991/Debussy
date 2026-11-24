@@ -1,29 +1,13 @@
-# 文档索引
+# 项目文档
 
-本目录按“官方产品规则、开发入口、功能开发规格、专题资料、学习笔记”分层。文档的权威性由所属目录决定，不以文件创建时间判断。
+- [开发指南](./DEVELOPMENT.md)：本地环境、启动与检查。
+- [开发治理](../.specify/memory/constitution.md)：三级 SDD；日常开发共享入口见根目录 `AGENTS.md`。
+- AaaS V1 现行需求与设计入口：[规格](../specs/001-aaas-task-api-v1/spec.md)、[契约](../specs/001-aaas-task-api-v1/contracts.md)、[方案](../specs/001-aaas-task-api-v1/plan.md)；实施及验证状态结合该目录已有 Tasks 和关联证据核对，不将计划视为已实现。
+- Router V1：开发者文档入口为 `/api/aaas-docs/`。[实施设计](../specs/002-router-v1/implementation-design.md)、[规格](../specs/002-router-v1/spec.md)、[契约](../specs/002-router-v1/contracts.md)、[方案](../specs/002-router-v1/plan.md)、[任务](../specs/002-router-v1/tasks.md)。五阶段隔离验收已完成，生产切换待授权。切换与回退步骤见方案。第二阶段的进程模型观察见 [证据目录](../specs/002-router-v1/evidence/worker-exit/README.md)。
+- 管理端：[接入管理、执行记录与用量统计](../specs/002-router-v1/spec.md#管理端职责收敛)。
+- [Router 受限 Bash](../specs/003-router-sandbox/spec.md) · [离线运行环境与验收](./deployment/router-sandbox.md)。
+- [质量检查](./product/QUALITY.md)、[发布与回滚](./product/RELEASE-SOP.md)、[故障响应](./product/INCIDENT-SOP.md)：内部操作参考；生产部署能力与职责须按实际环境确认。
+- [AaaS 接口](../runtimes/pi/docs/aaas-api-integration.md)、[编排接入](../runtimes/pi/docs/agent-orchestration-integration.md)、[受信任系统嵌入](../runtimes/pi/docs/trusted-app-embed.md)、[MCP 图片](../runtimes/pi/docs/mcp-images.md)：接入和运行行为。
+- [语音服务](../services/voice/README.md)：独立语音服务的运行与接口。
 
-## 官方产品规则
-
-- [`product/`](./product/README.md)：产品定位、需求、交互、产品决策和稳定技术边界的唯一官方入口。
-
-## 开发入口
-
-- [开发指南](./DEVELOPMENT.md)：环境准备、启动、检查、测试和常见问题。
-- [`development/`](./development/README.md)：当前功能的开发规格与模板。
-
-## 专题资料
-
-- [`voice/`](./voice/)：语音能力的规格、任务和实现交接资料。
-
-## 学习笔记
-
-- [`note/`](./note/)：代码阅读、研究和问答笔记，不构成产品或实现契约。
-
-## 文档边界
-
-- 已确认且长期稳定的产品规则写入 `product/`。
-- 开发环境和项目级工程约定写入 `DEVELOPMENT.md`。
-- 可以直接指导某项功能实施的临时开发规格写入 `development/`。
-- 专题探索和阶段材料放入对应专题目录。
-- 个人理解、代码阅读和研究内容放入 `note/`。
-- 功能完成后，开发规格中的稳定结论合并进 `product/TECHNICAL.md` 或 `product/INTERACTION.md`；开发规格随后删除，由 Git 历史保留。
+具体行为以当前代码、测试和部署配置为准。Pi 上游包文档保留在 `runtimes/pi/`。

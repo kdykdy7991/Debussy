@@ -1,15 +1,13 @@
 # 开发指南
 
-本文是 Debussy 日常开发的统一入口。功能需求和产品规则以 [`product/`](./product/README.md) 为准；单项功能的实施方案放在 [`development/`](./development/README.md)。
-
-开始开发前根据 [`product/ROADMAP.md`](./product/ROADMAP.md) 确认范围和优先级；完成与发布分别遵循 [`product/QUALITY.md`](./product/QUALITY.md) 和 [`product/RELEASE-SOP.md`](./product/RELEASE-SOP.md)。线上异常按 [`product/INCIDENT-SOP.md`](./product/INCIDENT-SOP.md) 处理。
+本文是 Debussy 日常开发的入口。发布和异常处置参考 [`product/RELEASE-SOP.md`](./product/RELEASE-SOP.md) 与 [`product/INCIDENT-SOP.md`](./product/INCIDENT-SOP.md)；实际环境和授权以当前部署为准。
 
 ## 工作目录
 
 Pi Runtime 是当前主要开发工作区：
 
 ```bash
-cd /home/hello/workspace/skdy-agent/runtimes/pi
+cd runtimes/pi
 ```
 
 仓库根目录没有根级 `package.json`，npm 命令不要在仓库根目录运行。
@@ -40,7 +38,7 @@ cd runtimes/pi
 npm run dev:admin
 ```
 
-该命令启动本地 PostgreSQL、Redis、Control/Data/Runtime Plane、WebSocket 服务和 Vite 管理界面。实际访问地址以终端输出为准。
+该命令启动本地 PostgreSQL、Redis，以及承载 Control/Data/Runtime Plane 路由的单个 Node 服务进程（`packages/server/src/web/cli.ts`）和 Vite 管理界面；三个 Plane 是同一进程内的路由分组，不是三个独立进程。实际访问地址以终端输出为准。
 
 停止本地基础设施：
 
@@ -71,16 +69,16 @@ systemctl --user stop pi-dev-stack
 cd runtimes/pi && npm run dev:admin
 ```
 
-该单元的等价启动命令：
+该单元的等价启动命令（在仓库根目录执行，`$PWD` 展开为本仓库路径）：
 
 ```bash
 systemd-run --user --unit=pi-dev-stack --collect \
-  --working-directory=/home/hello/workspace/skdy-agent-acceptance/runtimes/pi \
-  --setenv=PATH=/home/hello/.nvm/versions/node/v22.23.2/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  --working-directory="$PWD/runtimes/pi" \
+  --setenv=PATH="$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   bash scripts/start-admin-dev.sh
 ```
 
-`--setenv=PATH` 必须包含当前 Node（本机为 nvm 安装的 v22.23.2）。systemd 用户环境不会继承交互 shell 的 nvm PATH；缺少时单元会立即失败，日志为 `Unable to determine Node.js version`，端口也不会起来。
+`--setenv=PATH` 必须包含当前 Node（版本见 `runtimes/pi/.nvmrc`）。systemd 用户环境不会继承交互 shell 的 nvm PATH；缺少时单元会立即失败，日志为 `Unable to determine Node.js version`，端口也不会起来。
 
 注意事项：
 
@@ -88,6 +86,8 @@ systemd-run --user --unit=pi-dev-stack --collect \
 - `.env.web.local` 已固定 `PI_WEB_TOKEN`，托管启动会沿用它。绕过启动脚本单独重启 Vite 或后端，容易再次出现 `WebSocket transport failed`。
 - 后端以 `tsx` 前台方式运行、非 watch 模式，修改服务端代码后必须 `systemctl --user restart pi-dev-stack`，仅刷新浏览器不会加载新路由或新投影。
 - 这是当前用户会话下的临时单元；用户会话完全退出后可能停止，需要长期常驻时应另行配置 lingering 或系统级服务。
+
+若需要在受信任的局域网访问开发工作台，Vite 可读取本机忽略文件 `runtimes/pi/.env.web.lan-admin.local`。文件权限设为 `0600`，配置 `origin`（当前监听的 HTTP IPv4 地址及端口）、`password`（32 字节随机值的 64 位十六进制编码）和 `expiresAt`（Unix 毫秒，设为 `null` 时密码不过期）。默认允许全部私有 IPv4 网段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）及本机回环地址访问，无需按子网逐个配置；如需额外放行其他 IPv4 网段，可用 `allowedClientCidrs` 数组添加。网段校验基于 TCP 对端地址，且访问仍需登录。访问者打开根地址，在登录页使用用户名 `admin` 与文件里 `password` 的值，有效会话最长 15 分钟。删除文件可立即关闭该访问。HTTP 上的密码和会话应只用于受信任的局域网。
 
 ## 依赖更新
 
@@ -98,7 +98,7 @@ systemd-run --user --unit=pi-dev-stack --collect \
 
 ## 方案选型
 
-正式实现非简单通用能力前，先完成 [`development/TEMPLATE.md`](./development/TEMPLATE.md) 中的“现有方案调研与选型”：
+正式实现非简单通用能力前：
 
 - 先检查仓库现有代码、依赖和上游 runtime 是否已经提供能力。
 - 再调查维护活跃、许可证兼容的成熟外部方案。
@@ -115,6 +115,8 @@ Chat 流式渲染动画曾在未先验证成熟方案的情况下进入自研，
 ```bash
 npm run check
 ```
+
+`npm run check` 会以 `biome check --write` 形式改写格式问题，并包含 Agent API 契约门禁（`check:aaas-api`：校验编排契约文件与 `runtimes/pi/docs/aaas-api-integration.md` 的哈希）。改动契约文件后必须同步更新 `runtimes/pi/scripts/aaas-contract-hashes.json`，否则该门禁会失败。
 
 Web 类型检查：
 
@@ -169,6 +171,4 @@ git submodule update --init --recursive
 
 - 仓库详细代码规范以 [`runtimes/pi/AGENTS.md`](../runtimes/pi/AGENTS.md) 为准。
 - 不直接修改 `packages/ai/src/models.generated.ts`，应通过生成脚本更新。
-- 不把任务进度、临时调试结论或未经确认的设计写入官方产品文档。
-- 开始跨模块功能前，先建立开发规格并链接其依赖的官方产品规则。
-- 功能开发规格统一按 `feature-name-YYYY-MM-DD.md` 命名，规则见 [`development/README.md`](./development/README.md)。
+- 需求和实现状态以当前任务、代码和测试为准；历史方案不作为现行契约。

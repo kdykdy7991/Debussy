@@ -3,7 +3,9 @@
 基于 `docs/ui-patterns/` 规范（由 `design-reference2.html` 提炼）实现的语义化 AI/Agent 组件库，
 作为未来 Chat / Agent / RAG / Data Analysis 页面的唯一实现入口。
 
-**状态**：v0.1 组件库 + demo 验证完成；尚未接入生产 Chat（`packages/web` 未改动）。
+**状态**：v0.1 组件库 + demo 验证完成；已移植到 `packages/web/src/ai-kit/` 并被生产页面使用，规范文档仍是该套组件的约束来源。
+
+移植后的代码位于 `packages/web/src/ai-kit/`，其中注释引用的 `docs/ui-patterns/…` 规范以本目录的 `design/docs/ui-patterns/` 为准。
 
 ## 目录
 
