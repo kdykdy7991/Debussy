@@ -70,7 +70,7 @@ export function readModelParameters(
 
 export function sameKeyConfiguration(saved: RouterCapabilities, draft: RouterCapabilities): boolean {
 	const stable = (value: RouterCapabilities) =>
-		JSON.stringify({ ...value, local_tools: value.local_tools ?? [] }, (_key, child: unknown) =>
+		JSON.stringify({ ...value, local_tools: value.local_tools ?? [], context_protocol_version: value.context_protocol_version ?? "refold-pi/v1" }, (_key, child: unknown) =>
 			child !== null && typeof child === "object" && !Array.isArray(child)
 				? Object.fromEntries(Object.entries(child).sort(([left], [right]) => left.localeCompare(right)))
 				: child,

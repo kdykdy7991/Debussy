@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type AaasConfigVersion, type AaasKey, AaasKeysApi, createAaasKey } from "../api/aaas-keys-api.ts";
+import buttonStyles from "../aurora/Button.module.css";
 import { AuroraButton } from "../aurora/Button.tsx";
 import { AuroraPageHeader } from "../aurora/PageHeader.tsx";
 import { AuroraPill } from "../aurora/Pill.tsx";
@@ -170,17 +171,27 @@ export function AdminAaasKeysPage(): React.JSX.Element {
 				titleId="api-key-title"
 				meta={loaded && <AuroraPill>{keys.length} 把</AuroraPill>}
 				actions={
-					<AuroraButton
-						variant="accent"
-						disabled={busy || !loaded}
-						onClick={() => {
-							setName("");
-							setError("");
-							setCreating(true);
-						}}
-					>
-						<span aria-hidden="true">＋</span> 创建 API Key
-					</AuroraButton>
+					<>
+						<a
+							className={`${buttonStyles.btn} ${buttonStyles.v_default} ${buttonStyles.s_md}`}
+							href="/api/aaas-docs/"
+							target="_blank"
+							rel="noopener"
+						>
+							Router API 文档 <span aria-hidden="true">↗</span>
+						</a>
+						<AuroraButton
+							variant="accent"
+							disabled={busy || !loaded}
+							onClick={() => {
+								setName("");
+								setError("");
+								setCreating(true);
+							}}
+						>
+							<span aria-hidden="true">＋</span> 创建 API Key
+						</AuroraButton>
+					</>
 				}
 			/>
 			{error && !creating && (

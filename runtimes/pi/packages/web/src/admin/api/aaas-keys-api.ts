@@ -2,6 +2,7 @@ import type { AdminAuthController } from "../../publishing/auth-controller.ts";
 
 export type AaasConfigurationMode = "platform" | "configuration" | "version";
 export type RouterScope = "legacy" | "dual" | "router";
+export type RouterContextProtocol = "refold-pi/v1" | "refold-pi/v2" | "handoff-only/v1";
 export interface AaasKey {
 	keyId: string;
 	name: string;
@@ -22,6 +23,7 @@ export interface AaasKey {
 }
 
 export interface RouterCapabilities {
+	context_protocol_version?: RouterContextProtocol;
 	model: { provider: string; model_id: string; parameters: Record<string, string | number | boolean | null> };
 	mcp_servers: { server_id: string; revision: number; authentication: "none" | "bearer" | "api_key"; tool_allowlist: string[] }[];
 	local_tools?: "bash"[];
@@ -38,9 +40,11 @@ export interface RouterKeySettings {
 
 export class AaasKeysApiError extends Error {
 	readonly code: string | undefined;
-	constructor(message: string, code: string | undefined) {
+	readonly status: number | undefined;
+	constructor(message: string, code: string | undefined, status?: number) {
 		super(message);
 		this.code = code;
+		this.status = status;
 	}
 }
 export interface AaasConfigurationChoice {
@@ -91,7 +95,12 @@ export class AaasKeysApi {
 		);
 		const result = (await response.json().catch(() => ({}))) as { data?: T; error?: { message?: string; code?: string } };
 		if (response.status === 401 && !signal?.aborted) this.auth.failConnection("管理员认证失效");
-		if (!response.ok) throw new AaasKeysApiError(result.error?.message ?? `请求失败（HTTP ${response.status}）`, result.error?.code);
+		if (!response.ok)
+			throw new AaasKeysApiError(
+				result.error?.message ?? `请求失败（HTTP ${response.status}）`,
+				result.error?.code,
+				response.status,
+			);
 		if (!("data" in result)) throw new Error("服务返回了无法识别的数据");
 		return result.data as T;
 	}

@@ -386,10 +386,10 @@ export const aaasApiKeyOpenApi = {
 			get: { security: [{ AdminBearer: [] }], operationId: "getAdminRouterTask", summary: "查询 Task、Operation 列表和清理状态", parameters: [{ name: "key_id", in: "path", required: true, schema: uuid }, { name: "task_id", in: "path", required: true, schema: uuid }], responses: { "200": { description: "任务、占用状态及 execution_duration_ms（Task 全部已启动 Operation 累计执行毫秒数，运行中计至查询时刻，不含排队时间）" }, ...errors } },
 		},
 		"/api/admin/v1/aaas/keys/{key_id}/router/tasks/{task_id}/history": {
-			get: { security: [{ AdminBearer: [] }], operationId: "listAdminRouterHistory", summary: "查询脱敏 Task History", parameters: [{ name: "key_id", in: "path", required: true, schema: uuid }, { name: "task_id", in: "path", required: true, schema: uuid }], responses: { "200": { description: "事件摘要和游标" }, ...errors } },
+			get: { security: [{ AdminBearer: [] }], operationId: "listAdminRouterHistory", summary: "查询脱敏 Task History", parameters: [{ name: "key_id", in: "path", required: true, schema: uuid }, { name: "task_id", in: "path", required: true, schema: uuid }, { name: "operation_id", in: "query", schema: uuid, description: "仅返回当前 Task 内该 Operation 的事件" }, { name: "after", in: "query", schema: { type: "string" } }, { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200 } }], responses: { "200": { description: "事件摘要和游标" }, ...errors } },
 		},
 		"/api/admin/v1/aaas/keys/{key_id}/router/operations/{operation_id}": {
-			get: { security: [{ AdminBearer: [] }], operationId: "getAdminRouterOperation", summary: "读取 Operation 与 Usage", parameters: [{ name: "key_id", in: "path", required: true, schema: uuid }, { name: "operation_id", in: "path", required: true, schema: uuid }], responses: { "200": { description: "Operation 详情与 cache_read（tokens 为已确认的缓存读取量，无可信数据时为 null；reported_calls 与 total_calls 表示调用记录覆盖率）。逐次模型用量可通过同一路径的 /trajectory?kind=model 分页读取" }, ...errors } },
+			get: { security: [{ AdminBearer: [] }], operationId: "getAdminRouterOperation", summary: "读取 Operation 与 Usage", parameters: [{ name: "key_id", in: "path", required: true, schema: uuid }, { name: "operation_id", in: "path", required: true, schema: uuid }], responses: { "200": { description: "Operation 详情包含 overview（本轮确认折叠 Step、确认交付恢复调用、实际继承 Handoff 及已确认 Token；证据不足为 null），以及 cache_read（tokens 为已确认的缓存读取量，无可信数据时为 null；reported_calls 与 total_calls 表示调用记录覆盖率）。逐次模型用量可通过同一路径的 /trajectory?kind=model 分页读取" }, ...errors } },
 		},
 		"/api/admin/v1/aaas/keys/{key_id}": {
 			patch: {

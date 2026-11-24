@@ -173,6 +173,9 @@ test("advanced JSON validates the API shape and key ordering does not mark a dra
 	expect(sameKeyConfiguration(saved, { ...saved, execution_policy: { ...saved.execution_policy, max_pending_operations: 3 } })).toBe(false);
 	expect(sameKeyConfiguration(saved, { ...saved, local_tools: [] })).toBe(true);
 	expect(sameKeyConfiguration(saved, { ...saved, local_tools: ["bash"] })).toBe(false);
+	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "refold-pi/v1" })).toBe(true);
+	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "refold-pi/v2" })).toBe(false);
+	expect(sameKeyConfiguration(saved, { ...saved, context_protocol_version: "handoff-only/v1" })).toBe(false);
 	expect(readModelParameters({}, {}, "[]").error).toContain("JSON 对象");
 	expect(readModelParameters({}, {}, '{"topP":{"nested":1}}').error).toContain("布尔值");
 	expect(readModelParameters({}, {}, '{"unknown":1}').error).toContain("不支持");
@@ -392,12 +395,13 @@ test("switch-default confirmation states target, current default and frozen Run 
 	expect(html).toContain("确认切换");
 });
 
-test("API Key page no longer hosts the execution configuration tab", () => {
+test("API Key page links to Router API docs and omits execution configuration", () => {
 	const html = renderToStaticMarkup(
 		<AdminAuthProvider>
 			<AdminAaasKeysPage />
 		</AdminAuthProvider>,
 	);
+	expect(html).toMatch(/<a [^>]*href="\/api\/aaas-docs\/"[^>]*target="_blank"[^>]*>Router API 文档/);
 	expect(html).toContain("筛选 Key 状态");
 	expect(html).not.toContain("旧配置与历史");
 	expect(html).not.toContain("旧配置关联");
