@@ -375,6 +375,8 @@ export interface ToolCall {
 }
 
 export interface Usage {
+	/** False when an adapter has placeholder counters and received no usage from the provider. */
+	reported?: false;
 	input: number;
 	output: number;
 	cacheRead: number;

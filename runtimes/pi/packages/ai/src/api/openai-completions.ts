@@ -220,6 +220,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			provider: model.provider,
 			model: model.id,
 			usage: {
+				reported: false,
 				input: 0,
 				output: 0,
 				cacheRead: 0,

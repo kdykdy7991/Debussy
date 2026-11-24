@@ -101,6 +101,16 @@ describe("openai-completions prompt cache usage reporting", () => {
 		expect(message.usage.totalTokens).toBe(2100);
 	});
 
+	it("distinguishes an absent usage frame from explicitly reported zero usage", async () => {
+		const unreported = await runStream(textChunk("ok"), finishChunk());
+		expect(unreported.usage.reported).toBe(false);
+		const reported = await runStream(textChunk("ok"), finishChunk(),
+			usageOnlyChunk({ prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } }));
+		expect(reported.usage.reported).toBeUndefined();
+		expect(reported.usage.totalTokens).toBe(0);
+		expect(reported.usage.cacheReadReported).toBe(true);
+	});
+
 	it("reports an explicit zero cached_tokens as a verified cache miss", async () => {
 		const message = await runStream(
 			textChunk("ok"),
