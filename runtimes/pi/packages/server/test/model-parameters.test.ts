@@ -1,11 +1,60 @@
+import type { Model } from "@earendil-works/pi-ai";
 import type { AgentModelParameters } from "@earendil-works/pi-protocol";
 import { describe, expect, test } from "vitest";
 import {
+	bindRouterModelOptions,
 	modelParameterCapabilities,
 	resolveModelStreamOptions,
+	resolveRouterModelOptions,
 	validateModelParameters,
 	withConversationEffort,
 } from "../src/model-parameters.ts";
+
+describe("frozen Router model stream options", () => {
+	const qwen: Model<"openai-completions"> = {
+		api: "openai-completions", id: "Qwen", name: "Qwen", provider: "oneapi",
+		baseUrl: "http://127.0.0.1:3000/v1", reasoning: true, input: ["text"],
+		contextWindow: 100_000, maxTokens: 16_384,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		samplingParams: { temperature: 0.8, max_tokens: 9999, top_k: 20 },
+	};
+
+	test("reads exact zero, numeric strings and consistent aliases", () => {
+		expect(resolveRouterModelOptions({ temperature: 0, top_p: "0.95", topP: 0.95,
+			max_tokens: "2048", maxTokens: 2048, presencePenalty: -0.5, frequencyPenalty: 0 }))
+			.toEqual({ temperature: 0, maxTokens: 2048, samplingParams: { top_p: 0.95, presence_penalty: -0.5, frequency_penalty: 0 } });
+	});
+
+	test.each([{ temperature: true }, { temperature: "" }, { maxTokens: 7.2 }, { top_p: 0 },
+		{ topP: 0.8, top_p: 0.9 }, { maxTokens: 2, max_tokens: 3 }, { temperature: 3 }])(
+		"rejects malformed and conflicting Router settings %j",
+		(parameters) => expect(resolveRouterModelOptions(parameters)).toBeNull(),
+	);
+
+	test("uses registry defaults for old snapshots without explicit options and keeps reasoning separate", () => {
+		const options = resolveRouterModelOptions({ temperature: null, reasoning: { enabled: true } });
+		expect(options).toEqual({});
+		expect(bindRouterModelOptions(qwen, options!)).toEqual({ model: qwen, streamOptions: {} });
+		expect(resolveModelStreamOptions({ reasoning: { enabled: true } })).toEqual({ thinkingLevel: "high", streamOptions: {} });
+	});
+
+	test("applies the registered ceiling and prevents defaults from overriding explicit temperature and output", () => {
+		const bound = bindRouterModelOptions(qwen, { temperature: 0, maxTokens: 20_000, samplingParams: { top_p: 0.9 } });
+		expect(bound?.streamOptions).toEqual({ temperature: 0, maxTokens: 16_384, samplingParams: { top_p: 0.9 } });
+		expect(bound?.model.samplingParams).toEqual({ top_k: 20 });
+		expect(qwen.samplingParams).toEqual({ temperature: 0.8, max_tokens: 9999, top_k: 20 });
+	});
+
+	test("rejects explicit options an adapter cannot honor while accepting its defaults", () => {
+		expect(bindRouterModelOptions({ ...qwen, api: "anthropic-messages" }, { temperature: 0 })).toBeNull();
+		expect(bindRouterModelOptions({ ...qwen, api: "openai-codex-responses" }, {})).not.toBeNull();
+		expect(bindRouterModelOptions({ ...qwen, api: "openai-codex-responses" }, { maxTokens: 128 })).toBeNull();
+		expect(bindRouterModelOptions({ ...qwen, api: "openai-responses" }, { samplingParams: { presence_penalty: 0 } })).toBeNull();
+		expect(bindRouterModelOptions({ ...qwen, api: "openai-responses" }, { maxTokens: 15 })).toBeNull();
+		expect(bindRouterModelOptions({ ...qwen, api: "openai-responses" }, { samplingParams: { top_p: 0.9 } })?.streamOptions)
+			.toEqual({ samplingParams: { top_p: 0.9 } });
+	});
+});
 
 describe("model parameters", () => {
 	const qwen = modelParameterCapabilities({

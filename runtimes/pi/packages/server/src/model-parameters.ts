@@ -1,4 +1,4 @@
-import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type {
 	AgentModelParameters,
 	ModelParameterCapabilities,
@@ -7,6 +7,65 @@ import type {
 } from "@earendil-works/pi-protocol";
 
 const PRODUCT_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
+
+export type RouterModelOptions = Pick<SimpleStreamOptions, "temperature" | "samplingParams" | "maxTokens">;
+
+const ROUTER_NUMERIC_OPTIONS = [
+	{ aliases: ["temperature"], field: "temperature", min: 0, max: 2 },
+	{ aliases: ["maxTokens", "max_tokens"], field: "maxTokens", min: 1, max: Number.MAX_SAFE_INTEGER },
+	{ aliases: ["topP", "top_p"], field: "top_p", min: 0, max: 1 },
+	{ aliases: ["presencePenalty"], field: "presence_penalty", min: -2, max: 2 },
+	{ aliases: ["frequencyPenalty"], field: "frequency_penalty", min: -2, max: 2 },
+] as const;
+
+/** Parse only the existing Router Key options. Legacy reasoning fields are resolved separately. */
+export function resolveRouterModelOptions(parameters: Record<string, unknown> = {}): RouterModelOptions | null {
+	const resolution: RouterModelOptions = {};
+	for (const { aliases, field, min, max } of ROUTER_NUMERIC_OPTIONS) {
+		const supplied = aliases.map((name) => parameters[name]).filter((value) => value != null);
+		if (!supplied.length) continue;
+		const numbers = supplied.map((value) => {
+			if (typeof value === "number") return value;
+			if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) {
+				return Number(value);
+			}
+			return Number.NaN;
+		});
+		const [value] = numbers;
+		if (!Number.isFinite(value) || value < min || value > max || numbers.some((item) => item !== value) ||
+			(field === "maxTokens" && !Number.isSafeInteger(value)) || (field === "top_p" && value === 0)) return null;
+		if (field === "temperature" || field === "maxTokens") resolution[field] = value;
+		else (resolution.samplingParams ??= {})[field] = value;
+	}
+	return resolution;
+}
+
+/** Bind frozen Router options to the selected provider API and the registered model ceiling. */
+export function bindRouterModelOptions<T extends Api>(model: Model<T>, options: RouterModelOptions) {
+	const completions = model.api === "openai-completions";
+	const responses = model.api === "openai-responses" || model.api === "azure-openai-responses";
+	const sampling = options.samplingParams;
+	const hasOverride = options.temperature !== undefined || options.maxTokens !== undefined || sampling !== undefined;
+	if (!hasOverride) return { model, streamOptions: options };
+	if (!completions && !responses) return null;
+	if (!completions && sampling && ("presence_penalty" in sampling || "frequency_penalty" in sampling)) return null;
+
+	const maxTokens = options.maxTokens === undefined ? undefined : Math.min(model.maxTokens, options.maxTokens);
+	// Responses has a provider-side minimum and would round up a smaller explicit bound.
+	if (responses && maxTokens !== undefined && maxTokens < 16) return null;
+	const streamOptions = maxTokens === undefined ? options : { ...options, maxTokens };
+	// The OpenAI adapters apply registry sampling defaults after typed options.
+	// Filter overridden aliases on this session's copy, preserving registry defaults for other sessions.
+	if (!model.samplingParams || (maxTokens === undefined && options.temperature === undefined)) return { model, streamOptions };
+	const defaults = { ...model.samplingParams };
+	if (options.temperature !== undefined) delete defaults.temperature;
+	if (options.maxTokens !== undefined) {
+		delete defaults.max_tokens;
+		delete defaults.max_completion_tokens;
+		delete defaults.max_output_tokens;
+	}
+	return { model: { ...model, samplingParams: defaults }, streamOptions };
+}
 
 export function modelParameterCapabilities(input: {
 	readonly id: string;
