@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { copyTextToClipboard } from "../../conversation/copy-text.ts";
@@ -21,6 +21,7 @@ export function RouterRecordInspector({
 	content,
 	output,
 	facts,
+	children,
 	onClose,
 }: {
 	record: TrajectoryRow;
@@ -31,6 +32,7 @@ export function RouterRecordInspector({
 	content?: { label: string; text: string; copy?: boolean; plain?: boolean };
 	output?: string;
 	facts: readonly { label: string; value: string }[];
+	children?: ReactNode;
 	onClose: () => void;
 }): React.JSX.Element {
 	const [copyStatus, setCopyStatus] = useState("");
@@ -144,6 +146,7 @@ export function RouterRecordInspector({
 						))}
 					</dl>
 				</section>
+				{children}
 			</div>
 		</aside>
 	);

@@ -1,0 +1,87 @@
+.panel {
+	padding: 12px 14px;
+	border: 1px solid #dfe3e9;
+	border-radius: 7px;
+	background: #fff;
+	font-size: 12px;
+}
+
+.panel > header {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.panel h3, .callContext h5 {
+	margin: 0;
+	font-size: 13px;
+}
+
+.badge {
+	padding: 2px 7px;
+	border-radius: 5px;
+	background: #eef1f5;
+	color: #485260;
+}
+
+.badge[data-status="数据不完整"] {
+	background: #f9edcf;
+	color: #754d00;
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+	gap: 8px 14px;
+	margin: 10px 0;
+}
+
+.facts dt, .note, .steps span {
+	color: #596373;
+}
+
+.facts dd {
+	margin: 2px 0 0;
+	overflow-wrap: anywhere;
+}
+
+.details {
+	padding-top: 6px;
+	border-top: 1px solid #edf0f4;
+}
+
+.details > summary {
+	padding: 5px 0 8px;
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.details .details {
+	padding-left: 14px;
+}
+
+.callContext {
+	margin: 8px 0;
+}
+
+.steps {
+	display: grid;
+	gap: 8px;
+	padding-left: 16px;
+}
+
+.steps span {
+	display: block;
+	margin-top: 3px;
+	overflow-wrap: anywhere;
+}
+
+.link {
+	padding: 3px 0;
+	border: 0;
+	background: transparent;
+	color: #245eb6;
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}

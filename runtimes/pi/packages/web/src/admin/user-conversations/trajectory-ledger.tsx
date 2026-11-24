@@ -282,11 +282,13 @@ export function TrajectoryOverview<
 	records,
 	actualDuration,
 	selected,
+	formatTime,
 	onSelect,
 }: {
 	readonly records: readonly Marker[];
 	readonly actualDuration: boolean;
 	readonly selected: string | null;
+	readonly formatTime?: (value: string) => string;
 	readonly onSelect: (record: Marker) => void;
 }): React.ReactElement {
 	const valid = records.filter((record) => Number.isFinite(Date.parse(record.time)));
@@ -294,14 +296,18 @@ export function TrajectoryOverview<
 	const start = Math.min(...valid.map((record) => Date.parse(record.time)));
 	const end = Math.max(...valid.map((record) => Date.parse(record.completedAt ?? record.time)));
 	const span = Math.max(1, end - start);
+	const boundaryTime = (millis: number) => {
+		const date = new Date(millis);
+		return formatTime && Number.isFinite(millis)
+			? formatTime(date.toISOString())
+			: date.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+	};
 	return (
 		<section className={styles.timeOverview} aria-label="执行时间概览">
 			<header>
 				<strong>时间概览</strong>
 				<span>
-					{new Date(start).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })} —{" "}
-					{new Date(end).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })} ·{" "}
-					{actualDuration ? "记录时间与耗时" : "等宽记录"}
+					{boundaryTime(start)} — {boundaryTime(end)} · {actualDuration ? "记录时间与耗时" : "等宽记录"}
 				</span>
 			</header>
 			{(["用户", "助手", "工具", "系统"] as const).map((role) => (
@@ -326,7 +332,7 @@ export function TrajectoryOverview<
 									style={{ left: `${left}%`, width: `${Math.max(0.35, width)}%` }}
 									data-selected={selected === record.key}
 									aria-label={`定位${record.title}`}
-									title={`${record.title}\n开始：${record.time}\n结束：${record.completedAt ?? "未知 / 无耗时记录"}`}
+									title={`${record.title}\n开始：${formatTime?.(record.time) ?? record.time}\n结束：${record.completedAt ? (formatTime?.(record.completedAt) ?? record.completedAt) : "未知 / 无耗时记录"}`}
 									onClick={() => onSelect(record)}
 								/>
 							);

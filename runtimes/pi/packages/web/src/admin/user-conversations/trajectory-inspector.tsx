@@ -238,7 +238,7 @@ export function TrajectoryInspector({
 						<Payload value={request.tools} />
 					</>
 				) : null}
-				{tab === "usage" ? <Payload value={response.usage} fallback="未采集用量，不能按 0 计算。" /> : null}
+				{tab === "usage" ? <Payload value={response.usage} fallback="暂无用量记录。" /> : null}
 				{tab === "schema" ? (
 					schema !== undefined ? (
 						<Payload value={schema} />
@@ -267,21 +267,14 @@ export function TrajectoryInspector({
 					)
 				) : null}
 				{tab === "timing" ? (
-					<>
-						<dl className={styles.recordFacts}>
-							<dt>开始</dt>
-							<dd>{record.time}</dd>
-							<dt>结束</dt>
-							<dd>{record.completedAt ?? "未记录"}</dd>
-							<dt>耗时</dt>
-							<dd>{record.durationMs === null ? "未知" : `${record.durationMs} ms`}</dd>
-						</dl>
-						<p className={styles.hint}>
-							{record.kind === "tool"
-								? "优先使用工具运行时记录；缺少时退回事件时间。"
-								: "模型时间来自持久化记录，包含写入开销；未采集逐请求首 Token 和解码时间。"}
-						</p>
-					</>
+					<dl className={styles.recordFacts}>
+						<dt>开始</dt>
+						<dd>{record.time}</dd>
+						<dt>结束</dt>
+						<dd>{record.completedAt ?? "未记录"}</dd>
+						<dt>耗时</dt>
+						<dd>{record.durationMs === null ? "未知" : `${record.durationMs} ms`}</dd>
+					</dl>
 				) : null}
 				{tab === "raw" ? (
 					<Payload

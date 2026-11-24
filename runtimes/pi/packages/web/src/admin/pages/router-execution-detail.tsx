@@ -6,19 +6,17 @@ import { useAdminAuth } from "../auth/admin-auth-context.tsx";
 import { formatBeijing } from "../beijing-time.ts";
 import { createStaleResponseGuard } from "../data-state.ts";
 import { navigate } from "../router.ts";
+import workbench from "./router-execution-workbench.module.css";
 import detailStyles from "../user-conversations/conversation-detail.module.css";
-import usageStyles from "../user-conversations/usage-view.module.css";
 import { Info, InfoCard } from "../user-conversations/execution-info.tsx";
+import usageStyles from "../user-conversations/usage-view.module.css";
 import styles from "./aaas-keys-page.module.css";
-import { formatDuration } from "./usage-format.ts";
-import { RouterOperationUsage } from "./router-operation-usage.tsx";
-import { RouterTaskHistory } from "./router-task-history.tsx";
 import { errorMessage } from "./orchestration-ui.ts";
-import {
-	type RouterHistoryEvent,
-	RouterOperationTrajectory,
-	type RouterTrajectoryOperation,
-} from "./router-operation-trajectory.tsx";
+import { type RouterHistoryEvent, type RouterTrajectoryOperation } from "./router-operation-trajectory.tsx";
+import { RouterOperationUsage } from "./router-operation-usage.tsx";
+import { RouterTaskWorkbench } from "./router-task-workbench.tsx";
+import { RouterTaskHistory } from "./router-task-history.tsx";
+import { formatDuration } from "./usage-format.ts";
 
 type Task = {
 	id: string;
@@ -35,6 +33,12 @@ type Operation = RouterTrajectoryOperation & {
 	cancel_reason: string | null;
 	status: string;
 	error: { code: string } | null;
+	overview?: {
+		folded_steps: number | null;
+		confirmed_restores: number | null;
+		inherited_handoffs: number | null;
+		total_tokens: number | null;
+	};
 	cache_read?: { tokens: number | null; reported_calls: number; total_calls: number };
 	usage: {
 		complete: boolean;
@@ -59,6 +63,78 @@ export const routerStateLabel: Record<string, string> = {
 	canceled: "已取消",
 };
 
+export function OperationOverviewCard({
+	current,
+	loadingOperation,
+	operationError,
+}: {
+	current?: Pick<Operation, "overview" | "status" | "usage">;
+	loadingOperation: boolean;
+	operationError?: string;
+}) {
+	const overview = current?.overview;
+	const unavailable = loadingOperation
+		? "加载中"
+		: operationError
+			? "读取失败"
+			: !overview
+				? "接口未提供"
+				: current?.status === "running" || current?.status === "queued"
+					? "待上报"
+					: "未记录";
+
+	return (
+		<section className={workbench.metrics}>
+			<h2>核心概览</h2>
+			<dl>
+				{[
+					["折叠 Step 数", overview?.folded_steps],
+					["确认恢复调用", overview?.confirmed_restores],
+					["继承 Handoff 数", overview?.inherited_handoffs],
+					["本轮已确认 Token", overview ? overview.total_tokens : current?.usage.total_tokens],
+				].map(([label, value]) => (
+					<div key={String(label)}>
+						<dt>{String(label)}</dt>
+						<dd>{typeof value === "number" ? value.toLocaleString() : unavailable}</dd>
+					</div>
+				))}
+			</dl>
+		</section>
+	);
+}
+
+function OperationLoader({
+	api,
+	path,
+	taskId,
+	onLoad,
+	onError,
+}: {
+	api: AaasKeysApi;
+	path: string;
+	taskId: string;
+	onLoad: (value: Operation) => void;
+	onError: (message: string) => void;
+}) {
+	const errorRef = useRef(onError);
+	errorRef.current = onError;
+	useEffect(() => {
+		const abort = new AbortController();
+		void api
+			.request<Operation>(path, "GET", undefined, abort.signal)
+			.then((value) => {
+				if (abort.signal.aborted) return;
+				if (value.task_id !== taskId) throw new Error("Operation 不属于此 Task");
+				onLoad(value);
+			})
+			.catch((cause) => {
+				if (!abort.signal.aborted) errorRef.current(errorMessage(cause));
+			});
+		return () => abort.abort();
+	}, [api, path, taskId, onLoad]);
+	return null;
+}
+
 export function RouterExecutionDetail({
 	keyId,
 	taskId,
@@ -74,20 +150,44 @@ export function RouterExecutionDetail({
 	const taskPath = `${root}/tasks/${taskId}`;
 	const operationPath = `${root}/operations/${operationId}`;
 	const [task, setTask] = useState<Task | null>(null);
-	const [operation, setOperation] = useState<Operation | null>(null);
+	const [details, setDetails] = useState(new Map<string, Operation>());
+	const [errors, setErrors] = useState(new Map<string, string>());
+	const [attempts, setAttempts] = useState(new Map<string, number>());
+	const onLoad = useCallback((op: Operation) => setDetails((previous) => new Map(previous).set(op.id, op)), []);
+	const [locate, setLocate] = useState({ id: operationId });
+	function choose(id: string, scroll = false) {
+		if (scroll) setLocate({ id });
+		if (id !== operationId) navigate(`/conversations/router/${keyId}/${taskId}/${id}`);
+	}
+	function retry(id: string) {
+		setErrors((previous) => {
+			const next = new Map(previous);
+			next.delete(id);
+			return next;
+		});
+		setAttempts((previous) => new Map(previous).set(id, (previous.get(id) ?? 0) + 1));
+	}
 	const [taskGuard] = useState(createStaleResponseGuard);
 	const [historyGuard] = useState(createStaleResponseGuard);
 	const historyAttempt = useRef<string | null>(null);
 	const [history, setHistory] = useState<HistoryPage>({ events: [], next_cursor: null });
 	const [loadingTask, setLoadingTask] = useState(true);
-	const [loadingOperation, setLoadingOperation] = useState(true);
+
 	const [loadingHistory, setLoadingHistory] = useState(true);
 	const [taskError, setTaskError] = useState("");
-	const [operationError, setOperationError] = useState("");
+	const operationError = errors.get(operationId);
 	const [historyError, setHistoryError] = useState("");
 	const [revision, setRevision] = useState(0);
 	const [view, setView] = useState<"calls" | "usage" | "history">("calls");
-	const current = operation?.id === operationId ? operation : null;
+	const current = details.get(operationId);
+	const loadingOperation = !current && !operationError;
+	useEffect(() => {
+		if (!current || (current.status !== "queued" && current.status !== "running")) return;
+		const timer = window.setTimeout(() => {
+			setAttempts((previous) => new Map(previous).set(current.id, (previous.get(current.id) ?? 0) + 1));
+		}, 3000);
+		return () => window.clearTimeout(timer);
+	}, [current]);
 	const cacheRead = current?.cache_read;
 	const loadTask = useCallback(
 		(after: string | null) => {
@@ -106,7 +206,14 @@ export function RouterExecutionDetail({
 						ticket.commit(() => {
 							setTask((previous) =>
 								after && previous
-									? { ...page, operations: [...previous.operations, ...page.operations] }
+									? {
+											...page,
+											operations: [
+												...new Map(
+													[...previous.operations, ...page.operations].map((op) => [op.id, op]),
+												).values(),
+											],
+										}
 									: page,
 							);
 							setLoadingTask(false);
@@ -137,7 +244,16 @@ export function RouterExecutionDetail({
 					(page) =>
 						ticket.commit(() => {
 							setHistory((previous) =>
-								after ? { ...page, events: [...previous.events, ...page.events] } : page,
+								after
+									? {
+											...page,
+											events: [
+												...new Map(
+													[...previous.events, ...page.events].map((event) => [event.sequence, event]),
+												).values(),
+											],
+										}
+									: page,
 							);
 							setLoadingHistory(false);
 						}),
@@ -159,31 +275,39 @@ export function RouterExecutionDetail({
 			historyGuard.cancel();
 		};
 	}, [historyGuard, loadHistory, loadTask, revision, taskGuard]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: revision refreshes the selected Operation.
-	useEffect(() => {
-		const abort = new AbortController();
-		setLoadingOperation(true);
-		setOperationError("");
-		void api
-			.request<Operation>(operationPath, "GET", undefined, abort.signal)
-			.then((selected) => {
-				if (abort.signal.aborted) return;
-				if (selected.task_id !== taskId) throw new Error("Operation 不属于此 Task");
-				setOperation(selected);
-			})
-			.catch((cause: unknown) => {
-				if (!abort.signal.aborted) setOperationError(errorMessage(cause));
-			})
-			.finally(() => {
-				if (!abort.signal.aborted) setLoadingOperation(false);
-			});
-		return () => abort.abort();
-	}, [api, operationPath, revision, taskId]);
-
-	const operationEvents = history.events.filter((event) => event.operation_id === operationId);
+	const summaries = (task?.operations ?? []).map((item) => details.get(item.id) ?? item);
+	if (current && !summaries.some((op) => op.id === current.id)) summaries.push(current);
+	summaries.sort((a, b) => a.sequence - b.sequence);
+	const requested = new Set([
+		operationId,
+		...summaries.slice(0, 3).map((item) => item.id),
+		...details.keys(),
+		...errors.keys(),
+	]);
 
 	return (
-		<section className={detailStyles.page} aria-label="Router 执行详情">
+		<section
+			data-router-detail
+			className={`${detailStyles.page} ${workbench.detailPage}`}
+			aria-label="Router 执行详情"
+		>
+			{[...requested].map((id) => (
+				<OperationLoader
+					key={id + ":" + revision + ":" + (attempts.get(id) ?? 0)}
+					api={api}
+					path={root + "/operations/" + id}
+					taskId={taskId}
+					onLoad={onLoad}
+					onError={(message) => {
+						setErrors((previous) => new Map(previous).set(id, message));
+						setDetails((previous) => {
+							const next = new Map(previous);
+							next.delete(id);
+							return next;
+						});
+					}}
+				/>
+			))}
 			<div className={detailStyles.topLine}>
 				<button
 					type="button"
@@ -192,7 +316,15 @@ export function RouterExecutionDetail({
 				>
 					←&nbsp; 返回执行记录
 				</button>
-				<button type="button" className={detailStyles.refresh} onClick={() => setRevision((value) => value + 1)}>
+				<button
+					type="button"
+					className={detailStyles.refresh}
+					onClick={() => {
+						setErrors(new Map());
+						setDetails(new Map());
+						setRevision((value) => value + 1);
+					}}
+				>
 					<span aria-hidden="true">↻</span> 刷新
 				</button>
 			</div>
@@ -209,7 +341,7 @@ export function RouterExecutionDetail({
 			)}
 			{task && (
 				<>
-					<div className={detailStyles.summaryGrid}>
+					<div className={workbench.summary}>
 						<InfoCard title="任务信息">
 							<Info label="Task ID" value={taskId} copy />
 							<Info label="API Key ID" value={keyId} copy />
@@ -229,17 +361,22 @@ export function RouterExecutionDetail({
 							{current?.error && <Info label="错误代码" value={current.error.code} />}
 							{current?.cancel_reason && <Info label="取消原因" value={current.cancel_reason} />}
 						</InfoCard>
+						<OperationOverviewCard
+							current={current}
+							loadingOperation={loadingOperation}
+							operationError={operationError}
+						/>
 					</div>
 					{view !== "history" && (
 						<nav className={styles.routerOperationNav} aria-label="Task Operations">
-							{task.operations.map((item) => (
+							{summaries.map((item) => (
 								<AuroraButton
 									size="sm"
 									key={item.id}
 									aria-pressed={operationId === item.id}
-									onClick={() => navigate(`/conversations/router/${keyId}/${taskId}/${item.id}`)}
+									onClick={() => choose(item.id, true)}
 								>
-									{item.sequence} · {routerStateLabel[item.status] ?? item.status}
+									Operation {item.sequence} · {routerStateLabel[item.status] ?? item.status}
 								</AuroraButton>
 							))}
 							{task.next_cursor && (
@@ -254,35 +391,67 @@ export function RouterExecutionDetail({
 						value={view}
 						onChange={setView}
 						items={[
-							{ value: "calls", label: "执行轨迹" },
+							{ value: "calls", label: "执行详情" },
 							{ value: "usage", label: "用量" },
 							{ value: "history", label: "Task 时间线" },
 						]}
 					/>
 					<div className={detailStyles.tabPanel}>
-						{view === "calls" && current && (
-							<RouterOperationTrajectory
-								key={`${current.id}:${revision}`}
+						{view === "calls" && (
+							<RouterTaskWorkbench
+								key={revision}
 								api={api}
-								path={`${operationPath}/trajectory`}
-								operation={current}
-								operationId={operationId}
-								events={operationEvents}
-								historyError={historyError}
-								loadingHistory={loadingHistory}
-								onLoadMoreEvents={history.next_cursor ? () => loadHistory(history.next_cursor) : undefined}
+								root={root}
+								taskPath={taskPath}
+								operations={summaries}
+								selected={operationId}
+								details={details}
+								errors={errors}
+								locate={locate}
+								statusLabels={routerStateLabel}
+								onSelect={choose}
+								onRetry={retry}
+								history={{
+									...history,
+									loading: loadingHistory,
+									error: historyError,
+									more:
+										!loadingHistory && history.next_cursor
+											? () => loadHistory(history.next_cursor)
+											: undefined,
+								}}
+								loadMoreOperations={
+									!loadingTask && task.next_cursor ? () => loadTask(task.next_cursor) : undefined
+								}
 							/>
 						)}
 						{view === "usage" && (
 							<section className={usageStyles.page} aria-label="用量与统计视图">
-								<div className={usageStyles.heading}><div><h1>Operation 用量</h1></div></div>
+								<div className={usageStyles.heading}>
+									<div>
+										<h1>Operation 用量</h1>
+									</div>
+								</div>
 								<div className={usageStyles.topGrid}>
-									<article className={`${usageStyles.card} ${usageStyles.hero}`}>
+									<article className={usageStyles.card}>
 										<p className={usageStyles.label}>已确认 Token 消耗</p>
-										<p className={usageStyles.value}>{current?.usage.total_tokens?.toLocaleString() ?? "—"}<span className={usageStyles.unit}>tokens</span></p>
-										<p className={usageStyles.cardHint}>输入 <b>{current?.usage.input_tokens?.toLocaleString() ?? "—"}</b> · 输出 <b>{current?.usage.output_tokens?.toLocaleString() ?? "—"}</b></p>
+										<p className={usageStyles.value}>
+											{current?.usage.total_tokens?.toLocaleString() ?? "—"}
+											<span className={usageStyles.unit}>tokens</span>
+										</p>
+										<p className={usageStyles.cardHint}>
+											输入 <b>{current?.usage.input_tokens?.toLocaleString() ?? "—"}</b> · 输出{" "}
+											<b>{current?.usage.output_tokens?.toLocaleString() ?? "—"}</b>
+										</p>
 									</article>
-									<article className={usageStyles.card}><p className={usageStyles.label}>Task 累计用量</p><p className={usageStyles.value}>{task.usage.known_totals.total_tokens?.toLocaleString() ?? "—"}<span className={usageStyles.unit}>tokens</span></p><p className={usageStyles.cardHint}>{task.usage.unknown_operations} 项用量未完整上报</p></article>
+									<article className={usageStyles.card}>
+										<p className={usageStyles.label}>Task 累计用量</p>
+										<p className={usageStyles.value}>
+											{task.usage.known_totals.total_tokens?.toLocaleString() ?? "—"}
+											<span className={usageStyles.unit}>tokens</span>
+										</p>
+										<p className={usageStyles.cardHint}>{task.usage.unknown_operations} 项用量未完整上报</p>
+									</article>
 									<article className={usageStyles.card}>
 										<p className={usageStyles.label}>缓存读取</p>
 										<p className={usageStyles.value}>
@@ -293,12 +462,23 @@ export function RouterExecutionDetail({
 											{cacheRead?.tokens == null
 												? "当前 Operation 无可确认的缓存读取记录"
 												: `${cacheRead.reported_calls} / ${cacheRead.total_calls} 次已记录调用可确认`}
-											{cacheRead && cacheRead.tokens !== null && cacheRead.reported_calls < cacheRead.total_calls && " · 仅显示已确认部分"}
+											{cacheRead &&
+												cacheRead.tokens !== null &&
+												cacheRead.reported_calls < cacheRead.total_calls &&
+												" · 仅显示已确认部分"}
 										</p>
 									</article>
 								</div>
-								{current && !current.usage.complete && <p className={usageStyles.notice}>本次用量尚未完整上报，已确认消耗可能低于实际值。</p>}
-								{current && <RouterOperationUsage key={`${current.id}:${revision}`} api={api} path={`${operationPath}/trajectory`} />}
+								{current && !current.usage.complete && (
+									<p className={usageStyles.notice}>本次用量尚未完整上报，已确认消耗可能低于实际值。</p>
+								)}
+								{current && (
+									<RouterOperationUsage
+										key={`${current.id}:${revision}`}
+										api={api}
+										path={`${operationPath}/trajectory`}
+									/>
+								)}
 							</section>
 						)}
 						{view === "history" && (

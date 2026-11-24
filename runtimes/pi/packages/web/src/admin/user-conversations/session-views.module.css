@@ -201,3 +201,23 @@
 .jsonLeaf strong { color: #596373; font-weight: 500; }
 .requestMarker { flex-shrink: 0; padding: 2px 5px; margin-right: 7px; border: 1px solid #e3dcec; border-radius: 3px; background: #f6f2fb; color: #8366a5; font: 10px/1.5 ui-monospace,monospace; cursor: pointer; }
 .requestMarker:focus-visible { outline: 2px solid #3474cc; outline-offset: 2px; }
+
+:global([data-router-detail]) .overviewLane > div { background:#f4f6f8; }
+:global([data-router-detail]) .ledgerRole {
+	padding: 2px 8px;
+	border-radius: 7px;
+	font-size: 11px;
+}
+:global([data-router-detail]) .ledgerRole.role_用户 { color:#174c91; background:#dcecff; }
+:global([data-router-detail]) .ledgerRole.role_助手 { color:#59359a; background:#ebe1ff; }
+:global([data-router-detail]) .ledgerRole.role_工具 { color:#754600; background:#ffedce; }
+:global([data-router-detail]) .ledgerRole.role_系统 { color:#414f63; background:#e8edf3; }
+:global([data-router-detail]) .requestMarker {
+	padding: 3px 7px;
+	border: 0;
+	border-radius: 6px;
+	background: #ebe1ff;
+	color: #59359a;
+	font-size: 11px;
+	font-weight: 650;
+}

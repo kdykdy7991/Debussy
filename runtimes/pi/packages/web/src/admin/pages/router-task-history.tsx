@@ -27,6 +27,7 @@ const eventLabels: Record<string, string> = {
 	"operation.failed": "执行失败",
 	"operation.canceled": "执行取消",
 	"context.committed": "提交上下文",
+	"context.inheritance": "历史继承决策",
 };
 
 type HistoryRecord = TrajectoryRow & { event: RouterHistoryEvent; scope: string };

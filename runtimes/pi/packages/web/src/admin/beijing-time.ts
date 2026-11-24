@@ -17,3 +17,9 @@ export function formatBeijing(value: string): string {
 		? value
 		: date.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
 }
+
+/** Full sortable timestamp used by admin execution ledgers: YYYY-MM-DD HH:mm:ss.SSS in UTC+08:00. */
+export function formatBeijingMillis(value: string): string {
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? value : beijingDate(date).toISOString().slice(0, 23).replace("T", " ");
+}
