@@ -368,8 +368,8 @@ const componentSchemas = {
 		required: ["complete", "total_tokens", "input_tokens", "output_tokens"],
 		properties: {
 			complete: { type: "boolean", description: "是否已完整采集用量。" },
-			total_tokens: { type: "integer", minimum: 0, nullable: true, description: "总 token 数，未知时为 null。" },
-			input_tokens: { type: "integer", minimum: 0, nullable: true, description: "输入 token 数，未知时为 null。" },
+			total_tokens: { type: "integer", minimum: 0, nullable: true, description: "Provider 适配后归集的总 token 数，未知时为 null。可能包含缓存用量，请直接使用总量。" },
+			input_tokens: { type: "integer", minimum: 0, nullable: true, description: "Provider 适配后归集的输入 token 数，未知时为 null。缓存分项未通过本接口公开。" },
 			output_tokens: { type: "integer", minimum: 0, nullable: true, description: "输出 token 数，未知时为 null。" },
 		},
 	},
@@ -689,7 +689,7 @@ export const routerOpenApi = {
 				summary: "创建 Task 并受理首个 Operation",
 				operationId: "routerCreateTask",
 				description:
-					"prompt 是第一条普通 User 输入。返回 201 代表已受理，使用返回的 operation_id 查询执行状态和结果。mcp_servers 传空数组可进行纯模型测试。",
+					"prompt 是第一条普通 User 输入。返回 201 代表已受理，使用返回的 operation_id 查询执行状态和结果。mcp_servers 传空数组关闭本轮 MCP。纯模型测试还需 Key 未授权本地工具。",
 				parameters: writeParameters,
 				requestBody: {
 					required: true,
@@ -762,7 +762,6 @@ export const routerOpenApi = {
 					"409": errorResponse("幂等冲突", ["IDEMPOTENCY_CONFLICT"]),
 					"413": errorResponse("请求体过大", ["PAYLOAD_TOO_LARGE"]),
 					"422": errorResponse("凭据窗口不足", ["CREDENTIAL_WINDOW_EXPIRED"]),
-					"429": errorResponse("等待队列已满", ["QUEUE_FULL"]),
 					"500": errorResponse("服务失败", ["INTERNAL"]),
 				},
 			},

@@ -149,7 +149,10 @@ function curl(method: string, path: string, body?: unknown): string {
 const executionErrors = [
 	["QUEUE_TIMEOUT", "等待超时。减轻队列积压，再提交新的输入。"],
 	["CREDENTIAL_EXPIRED", "执行期间的平台凭据窗口已过。等前序结束，再为新输入提供有效业务凭据。"],
-	["EXECUTION_TIMEOUT", "执行超时。缩小本轮目标，检查上游工具耗时。"],
+	["EXECUTION_TIMEOUT", "执行超时。常规执行预算最多 120 秒，凭据窗口可更早结束。缩小本轮目标，检查上游工具耗时。"],
+	["CONTEXT_BUDGET_EXCEEDED", "输入上下文超过本轮预算。减少输入或必要历史后提交。"],
+	["SANDBOX_UNAVAILABLE", "本轮需要的本地工具执行环境不可用，请联系平台方。"],
+	["SANDBOX_START_FAILED", "本地工具执行环境启动失败，请联系平台方。"],
 	["MCP_AUTH_FAILED", "MCP 认证失败。核对工具业务凭据，请管理员检查平台连接凭据。"],
 	["MCP_RESULT_BLOCKED", "工具结果未通过平台检查。请管理员排查工具返回内容。"],
 	["EXECUTION_NOT_AUTHORIZED", "执行已失去 MCP 调用权限。重新检查 Key 状态和工具授权。"],
@@ -173,7 +176,7 @@ function quickStart(): string {
 <p>下列命令使用 Bash、curl 和 jq。把示例域名替换为管理员提供的服务地址，按提示输入真实 Key。页面中所有 ID、工单编号、Token 和响应值均为示例。</p>
 ${codeBlock('BASE_URL="https://agent.example.com"\nread -rsp "Router API Key: " AAAS_API_KEY; echo', "设置服务地址和 Key")}
 <h2>2. 创建纯模型 Task</h2>
-<p>Task 保存多轮上下文。每条 <code>prompt</code> 或 <code>input</code> 受理后产生一个 Operation，同一 Task 内按序执行。创建返回 HTTP 201 和两个 ID。设置 <code>mcp_servers: []</code> 可以显式关闭本轮 MCP。</p>
+<p>Task 保存多轮上下文。每条 <code>prompt</code> 或 <code>input</code> 受理后产生一个 Operation，同一 Task 内按序执行。创建返回 HTTP 201 和两个 ID。设置 <code>mcp_servers: []</code> 可以显式关闭本轮 MCP。要进行纯模型测试，请同时确保 Key 未授权本地工具。</p>
 ${codeBlock(`IDEMPOTENCY_KEY="create-$(uuidgen)"\ncreated=$(\n  ${create}\n)\nprintf '%s\\n' "$created" | jq .\nTASK_ID=$(jq -er '.data.task_id' <<< "$created")\nOPERATION_ID=$(jq -er '.data.operation_id' <<< "$created")`, "创建并保存 ID")}
 <p>若系统没有 <code>uuidgen</code>，可使用业务系统生成的唯一请求 ID。网络超时或 5xx 后，重试同一写入要复用原幂等键和 JSON。相同请求返回相同 ID 和 <code>duplicate: true</code>；同键改正文会返回 409。同一 Key 的创建键与各 Task 的追加键使用独立作用域。</p>
 <h2>3. 查询执行结果</h2>
@@ -239,6 +242,12 @@ if OPERATION_ID=$(jq -er '.data.operation_id' <<< "$created"); then
 fi`,
 	"创建使用业务 Token 的 MCP Task",
 )}
+<h2>6. 取消 Task</h2>
+<p>取消会永久关闭当前 Task。响应中 <code>cleanup_pending: true</code> 表示仍在清理，可继续查询 Task。重复取消保留原时间，无需幂等键。</p>
+${codeBlock(curl("POST", `${taskPath}/$TASK_ID/cancel`, { reason: "接入测试完成" }), "取消当前 Task")}
+<h2>用量和分页</h2>
+<p>Operation 的 <code>usage.complete</code> 表示用量是否采集完整。未知值为 null。<code>total_tokens</code> 可能包含缓存用量，请直接使用该字段。Task 的 <code>known_totals</code> 累加各轮已知用量，与分页无关。公开接口不提供缓存分项或账单。</p>
+<p>翻页时原样传回 <code>next_cursor</code>。持续拉取新事件时保存最后已处理的 <code>sequence</code>，即使本页 <code>has_more</code> 为 false，也可以用该序号作为下一次请求的 <code>after</code>。</p>
 <h2>排查常见错误</h2>
 <p>HTTP 4xx/5xx 时先检查 <code>error.code</code>。401 检查 Key，403 检查能力范围与配置，400 检查请求字段及凭据要求，429 等待队列腾出后再试。保存 <code>requestId</code> 供平台查询。HTTP 200 查询到执行失败时，按 <a href="#execution-errors">Operation 错误和取消原因</a>处理。</p>
 </article>`;

@@ -1,9 +1,8 @@
 import { z } from "zod";
 
 /**
- * Router V1 target contracts. Phase 1 publishes schemas, the OpenAPI document and
- * error codes only; no HTTP route claims these paths yet. The legacy AaaS V1
- * contracts in `api-key-contracts.ts` and `api-documentation.ts` stay unchanged.
+ * Public Router V1 schemas shared by the live Router HTTP routes and OpenAPI.
+ * Legacy AaaS contracts are defined separately.
  */
 
 export const ROUTER_BASE = "/api/aaas/v1";
@@ -271,7 +270,7 @@ export const cancelTaskResponseSchema = z
 	})
 	.strict();
 
-/** MCP discovery keeps the published AaaS V1 shape while Router reuse is still pending. */
+/** MCP discovery retains the published AaaS V1 shape and uses effective Router capabilities. */
 export const routerMcpServerSummarySchema = z
 	.object({
 		server_id: serverId,
