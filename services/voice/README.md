@@ -50,7 +50,7 @@ services/voice
 Qwen3-TTS → 流式 PCM 直接到 server；/v1/synthesize 写 ~/.pi/agent/audio/artifacts/*.wav
 ```
 
-浏览器不得直接调用本服务。未来由 `runtimes/pi/packages/server/src/voice` 调用
+浏览器不得直接调用本服务。由 `runtimes/pi/packages/server/src/voice` 调用
 `/v1/synthesize/stream`（或 `/v1/synthesize`），再通过经过认证的 Pi 音频路由向
 浏览器转发 PCM / artifact。Python 返回的本地 `path` 只供 server 使用，不能进入公开
 protocol 或前端响应。
