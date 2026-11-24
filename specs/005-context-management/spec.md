@@ -1,8 +1,12 @@
 # 功能规格：Agent 上下文管理（ReFold Folding + Spine-inspired Handoff）
 
-**状态**　节点 1–8 已完成验收。新受理 Router Operation 使用冻结的 `refold-pi/v1`，支持 Folding、恢复、Handoff 继承和首包预算。真实 Qwen 证据验证功能链路。两轮配对样本均未观测到整 Task Token 下降。日期 2026-11-23。 [最终验收及 AC-01～AC-10](./evidence/results.md)
+**状态**　节点 1–8 已完成验收。节点 8 受理的 Router Operation 使用冻结的 `refold-pi/v1`，支持 Folding、恢复、Handoff 继承和首包预算。真实 Qwen 证据验证功能链路。两轮配对样本均未观测到整 Task Token 下降。日期 2026-11-23。 [最终验收及 AC-01～AC-10](./evidence/results.md)
 
 **适用入口**　Router V1（AaaS Task / Operation）。技术契约见 [plan.md](./plan.md)，当前实现证据见 [research.md](./research.md)。
+
+**2026-11-24 性能专项**　真实 Qwen/vLLM 对照显示，大返回量滚动样本中 V2 三组的总 Token 下降 65.6%–67.7%，未命中输入增加，整 Task 延迟未一致改善。Handoff-only 从本次夹具第 2 轮开始降低累计 Token。实测适用范围、质量失败、Prefix Cache 与回读成本见 [性能与成本评测](./evidence/context-management-performance-review.md)。
+
+**现行协议**　新配置仅接受 `refold-pi/v2` 与 `handoff-only/v1`，省略时新受理 Operation 冻结 V2。已保存的显式 V1 Key 配置迁移为 V2，已受理 Operation 继续读取原冻结协议和 hash。缺协议字段的历史快照沿用原路径。验收覆盖新配置、存量迁移、历史执行和管理端查看。[协议原文与差异](./evidence/refold-protocol-version-review.md)
 
 ## 1. 业务目标
 

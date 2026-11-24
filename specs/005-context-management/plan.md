@@ -16,7 +16,7 @@
 | 层次 | 来源 |
 |---|---|
 | 冻结业务输入 | Router 创建请求的 `prompt` 或后续 `input` 作为 `user.message` 原文持久化。`specFromSnapshot()` 当前给 Router 构造的 `agent.systemPrompt` 是空串，冻结能力快照包含工具、Skill 与模型等配置。已有业务 System Prompt 的入口保持其原值。 |
-| 平台运行时协议 | 未配置的 Key 继续用固定模板 `refold-pi/v1`。管理员可在同一 Router Key 配置显式选两行候选 `refold-pi/v2`，或选择 `handoff-only/v1` 保留 Handoff、前序恢复及预算并省去 Folding 提示词和请求改写。受理时解析并冻结 `contextProtocolVersion`，参与既有 hash 校验。旧快照缺字段时沿用原行为及原 hash，排队执行按冻结值。 |
+| 平台运行时协议 | Key 新配置只接受 `refold-pi/v2` 和 `handoff-only/v1`。缺省 V2。迁移仅更新 Key JSON 中显式 V1 及配置修订号，Key 读取兼容尚未迁移的 V1。Operation 冻结解析仍支持 V1、V2、仅 Handoff 及历史缺字段形状，执行使用原冻结值和原 hash。 |
 | 有效 System Prompt | 由 adapter 将原有 System Prompt 组合结果（含现有 MCP/身份说明）与平台协议一次性拼接。同一字符串传给 ResourceLoader 和 `ConversationRuntime`，因为 `AgentSession.prompt()` 的显式 prompt 优先于扩展（`agent-session.ts:1366-1398`）。每次从原值组合，不以搜索业务正文中的同名标记去重。 |
 
 实际发送的 System Prompt 与 tools 可从 `orchestration_llm_calls.request_payload` 对照快照及模板版本。冻结版本缺失时沿用现状，已冻结但当前进程不支持的版本按无效执行快照处理。节点 3 仅通过测试快照验证。节点 4 在新受理时冻结协议版本，并在同一次 Pi Session 构造中校验恢复工具、作用域和 Folding hook。
