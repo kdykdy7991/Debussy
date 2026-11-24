@@ -1,0 +1,32 @@
+[PASS] 50.0 rollback-mode complete HTTP service is ready | port=18869 PI_AAAS_LEGACY_ONLY=1
+[PASS] 50.1 retained Key Run is queued before rollback starts | state=queued assignment=queued
+[PASS] rollback-L1 old oi_ token authenticates and reads a historical Run | status=200 run_status=completed
+[PASS] rollback-L1b invalid oi_ token is rejected | status=401
+[PASS] rollback-L2 old endpoint accepts prompt contract (202) | status=202 run=f8434b15-a643-40b9-b2e8-b4dbe489362f
+[PASS] rollback-L2b prompt Run executes through Dispatcher + fake model to completed | status=completed result=fixture t050 final answer
+[PASS] rollback-L2c legacy Run MCP call authenticated with decrypted platform secret | auth=<drill-platform-secret> count=24 tool_calls=4
+[PASS] rollback-L3 old endpoint accepts input contract and executes to completed | status=202 run=079ea859-77c1-46d0-aa96-4fda0a84f347 final=completed
+[PASS] rollback-L4 idempotent replay returns the same Run as completed | status=202 duplicate=true run=f8434b15-a643-40b9-b2e8-b4dbe489362f run_status=completed
+[PASS] rollback-L4b idempotency key reused with a different body is rejected | status=409 code=EVENT_CONFLICT
+[PASS] rollback-L5 old endpoint cancels a running Run | observed=running cancel_status=200 final=cancelled
+[PASS] rollback-L6 historical Runs remain readable through the old endpoint | {"completedPrompt":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"completedInput":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"cancelled":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"cancelled","has_result":false,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"failed":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"failed","has_result":false,"has_error":true,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}}}
+[PASS] rollback-L7 admin integration list includes the legacy Integration | status=200 listed=1
+[PASS] rollback-L7b admin work-item list returns the integration's Runs | status=200 rows=24
+[PASS] rollback-L7c admin work-item detail returns the Run | status=200
+[PASS] rollback-L7d admin configuration projection is readable | status=200 keys=allowedModels,mcpServers,modelId,parameters,revision,skills,systemPrompt,versionId
+[PASS] rollback-L7e admin catalog projection is readable | status=200 keys=applications,mcpServers,models,skills
+[PASS] rollback-L7f admin projections reject missing admin token | status=401
+[PASS] rollback-L8 admin debug-runs entry creates a Run that completes | status=202 run=69c8cfa7-6e1d-4283-a3b6-6bb14fcff2a3 final=completed
+[PASS] rollback-L9 old events entry accepts an event and the resulting work item completes | status=202 work_item=e4188555-e567-4ac7-a253-2eb6bc8a7105 final=succeeded
+[PASS] rollback-L10 usage projection is readable and reflects old usage events | status=200 totals={"inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,"requestCount":1}
+[PASS] 50.2 new-Key submit is rejected in rollback mode | status=401 code=UNAUTHORIZED
+[PASS] 50.3 all new-Key HTTP surfaces are unavailable in rollback mode | usage=401 mcp_servers=401 run_read=401 admin_keys=404
+[PASS] 50.4 retained Key Run is not claimed by the rollback Dispatcher | waited=3000ms state=queued assignment=queued
+[PASS] 50.5 retained Key Run credentials are not cleaned up | sealed_entries=2
+[PASS] 50.4b retained running Key Run stays running (not claimed/reset) in rollback mode | state=running assignment=running
+[PASS] 50.4c retained running Key Run credentials are not cleaned up | sealed_entries=2
+[PASS] 50.6 retained Key idempotency records are untouched | records=4
+[PASS] 50.7 old fixture immutable rows are unchanged across the rollback window | pre=f676b4fb60f9f3b2f60515c3… rollback=f676b4fb60f9f3b2f60515c3…
+[PASS] 50.8 0031 schema and Key data are retained (no drop / no column removal) | tables=5 migrations=31
+[PASS] 50.9 retained new-Key rows (key / carrier / grant) are not deleted | keys=1 carriers=1 grants=1
+[PASS] 50.10 rollback-mode old admin list still hides the internal carrier (compat build protections retained) | status=200 carrier=42257ddf-8e87-40ab-a3a0-b90a65505dca

@@ -1,0 +1,10 @@
+import { readFile } from "node:fs/promises";
+import { PostgresClient } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/persistence/postgres/client.ts";
+const fixture=JSON.parse(await readFile("/tmp/aaas-process-drill/fixture.json","utf8"));
+const db=new PostgresClient({url:"postgresql://skdy:skdy123@127.0.0.1:5433/aaas_acceptance_20261112_1715"});
+const r=await fetch("http://127.0.0.1:18765/api/aaas/v1/runs",{method:"POST",headers:{authorization:`Bearer ${fixture.api.token}`,"content-type":"application/json","idempotency-key":"normal-resumed"},body:JSON.stringify({prompt:"normal",mcp_servers:[]})});
+await new Promise(r=>setTimeout(r,1500));
+const [queued]=await db.run("select w.state,a.error from orchestration_work_items w join orchestration_assignments a on a.work_item_id=w.id where w.id=$1",fixture.pending.run_id);
+const legacy=await db.run("select w.state,a.error from orchestration_work_items w join orchestration_assignments a on a.work_item_id=w.id where w.integration_id=$1",fixture.legacy.id);
+console.log(JSON.stringify({newSubmit:r.status,oldPendingAfterRestart:queued,legacyResults:legacy}));
+await db.close();

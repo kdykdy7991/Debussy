@@ -1,0 +1,18 @@
+import {randomUUID} from "node:crypto";
+import {readFile,writeFile} from "node:fs/promises";
+import {PostgresClient} from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/persistence/postgres/client.ts";
+import {ApiKeyStore} from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/api-key.ts";
+import {parseRuntimeSpec} from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/publishing/runtime-spec/schema.ts";
+import {canonicalJson,sha256Hex} from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/publishing/runtime-spec/hash.ts";
+const f=JSON.parse(await readFile("/tmp/aaas-process-drill/fixture.json","utf8")),tenant="17b0d6c2-6b39-42aa-89d9-7fbd4b078191";
+const client=new PostgresClient({url:"postgresql://skdy:skdy123@127.0.0.1:5433/aaas_acceptance_20261112_1715"});
+const server=randomUUID(),version=randomUUID(); const publicId=`mcp_${server}`;
+const [row]=await client.run("select configuration_id from aaas_platform_configuration where tenant_id=$1",tenant);const config=String(row.configuration_id);
+await client.run("insert into mcp_servers(id,tenant_id,name,status,current_revision,created_by) values ($1,$2,'fixture','enabled',1,$2)",server,tenant);
+await client.run("insert into mcp_server_revisions(mcp_server_id,tenant_id,revision,transport,endpoint,authentication,created_by) values ($1,$2,1,'streamable_http','http://127.0.0.1:18767/mcp','bearer',$2)",server,tenant);
+const schema={type:"object",properties:{token:{type:"string"},query:{type:"string"}},required:["token","query"],additionalProperties:false};
+const parsed=parseRuntimeSpec({schemaVersion:1,publishedAppVersionId:`orv_${version}`,agent:{systemPrompt:"call tool",model:{provider:"fake",modelId:"fake-model"}},capabilities:{mcpServers:[{mcpServerId:publicId,revision:1,transport:"streamable_http",endpoint:"http://127.0.0.1:18767/mcp",authentication:"bearer",tools:[{name:"fixture_lookup",description:null,inputSchema:schema,inputSchemaHash:sha256Hex(canonicalJson(schema))}]}]},contextPolicy:{},runtimePolicy:{profile:"chat-only"},theme:{},securityPolicyVersion:"sp_001"});
+if(!parsed.ok)throw Error(parsed.errors.join(";"));
+await client.run("insert into orchestration_versions(id,tenant_id,configuration_id,snapshot,source_draft_revision,runtime_spec,runtime_spec_hash) values ($1,$2,$3,$4::jsonb,2,$5::jsonb,$6)",version,tenant,config,{modelId:"fake-model",systemPrompt:"call tool",parameters:{},mcpServers:[{mcpServerId:publicId,revision:1,toolNames:["fixture_lookup"]}],skills:[]},parsed.spec,sha256Hex(canonicalJson(parsed.spec)));
+const keys=new ApiKeyStore(client,tenant);await keys.setPlatformConfiguration(config,version,[{mcpServerId:publicId,toolName:"fixture_lookup",parameter:"token",credentialId:"fixture_token"}]);
+const principal=await keys.authenticate(`Bearer ${f.api.token}`);await keys.setGrants(principal.keyId,[publicId]);f.mcpServerId=publicId;await writeFile("/tmp/aaas-process-drill/fixture.json",JSON.stringify(f),{mode:0o600});await client.close();console.log("fake MCP configured");

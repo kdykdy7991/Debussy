@@ -1,6 +1,7 @@
 # Router V1 正式契约
 
 中文开发者文档位于 `/api/aaas-docs/`，提供快速开始，并从 `/api/aaas-docs/v1/public/openapi.json` 读取六条 Router 接口和两条 MCP 发现接口。
+管理员可在「接入管理 → API Key」页点击「Router API 文档」，在新标签页打开同一份文档。
 
 ## 通用约定
 
@@ -220,12 +221,17 @@ History 完整类型：`task.created`、`operation.accepted`、`operation.queued
 | `PATCH /{key_id}/router` | `cutover` 需要 `expected_revision`、`migration_confirmed: true`。`rollback` 需要 `expected_revision`、已留档的切换记录及可用旧配置。两个动作都递增修订并写入审计。 |
 | `GET /{key_id}/router/tasks` | 按 `after` Task ID 分页列出任务，并返回该 Key 的 Router Usage 汇总。 |
 | `GET /{key_id}/router/tasks/{task_id}` | 查看任务、Operation 分页、Usage 和当前占用状态。 |
-| `GET /{key_id}/router/tasks/{task_id}/history` | 按 `after`、`limit` 读取事件摘要，标明模型与工具结果是否进入后续上下文。 |
+| `GET /{key_id}/router/tasks/{task_id}/history` | 按 `after`、`limit` 读取事件摘要，标明模型与工具结果是否进入后续上下文；管理员态同时返回经脱敏的事件 `payload` 与 `redacted` 标记，供执行记录逐项展开。 |
 | `GET /{key_id}/router/operations/{operation_id}` | 读取 Operation 详情和 Usage。 |
-| `GET /{key_id}/router/operations/{operation_id}/trajectory` | 读取当前 Operation 的调用摘要 `{ entries, next_cursor }`；`limit` 默认 50、最多 200，`after` 使用上一页游标。返回模型或 MCP 工具名、起止时间、已记录耗时与调用状态；找不到归属时返回 `404 OPERATION_NOT_ACCESSIBLE`。 |
+| `GET /{key_id}/router/operations/{operation_id}/trajectory` | 读取当前 Operation 的调用摘要 `{ entries, next_cursor }`；`limit` 默认 50、最多 200，`after` 使用上一页游标。返回模型或 MCP 工具名、起止时间、已记录耗时与调用状态；首屏另返回诊断 `context` 与独立的跨 Operation `handoffs`（含 Handoff 正文、来源和限制），`context` 保持原有最小投影。找不到归属时返回 `404 OPERATION_NOT_ACCESSIBLE`。 |
+| `GET /{key_id}/router/operations/{operation_id}/llm-calls/{call_index}/context` | 按需读取单次 LLM 调用保存的 Request Context 原文（`orchestration_llm_calls.request_payload`），经统一规则脱敏并标注 `source` / `redacted`；无对应记录返回 `404`。这不是 HTTP 原始报文，未保存的数据不补写。 |
 | `GET /legacy-configuration-status` | `writable: false` 时，旧 AaaS 兼容入口提供历史读取。旧配置写入返回 `409 LEGACY_CONFIGURATION_RETIRED`。 |
 
-修订竞争返回 `409 CAPABILITY_REVISION_CONFLICT`。旧 Run 的重放、历史查询和 Usage 继续按旧契约执行。管理读取记录审计，History 中工具往返提供工具名称摘要。Operation 仍使用公开详情的安全结果投影。MCP 管理中心通过现有 `/api/control/v1/mcp-servers/{server_id}/sensitive-rules` 读取当前规则并发布新 Revision。
+`trajectory` 首屏可在 `context.inheritance` 返回内部 `context.inheritance` 事件的序号、创建时间和决策元数据。元数据包括冻结能力快照与 Worker 实例指纹、可用性、前序 Handoff 引用及采用的投影、回退或降级原因。投影被预算拒绝时标识为最后评估结果。已有 `context.events` 和公开 Events 维持各自的契约。
+
+修订竞争返回 `409 CAPABILITY_REVISION_CONFLICT`。旧 Run 的重放、历史查询和 Usage 继续按旧契约执行。管理读取记录审计，History 在摘要之外按需提供脱敏后的真实工具入参与结果；公开 Events 仍只提供安全结果投影。Operation 仍使用公开详情的安全结果投影。MCP 管理中心通过现有 `/api/control/v1/mcp-servers/{server_id}/sensitive-rules` 读取当前规则并发布新 Revision。
+
+Router Key 的 `capabilities.context_protocol_version` 可省略，默认 `refold-pi/v1`。管理员可选 `refold-pi/v2` 两行候选，或选 `handoff-only/v1` 关闭 Folding，继续使用 Handoff、历史恢复和预算。每个 Operation 在受理时冻结选项。
 
 ## 错误码表（第一阶段定义）
 

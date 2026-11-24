@@ -1,0 +1,11 @@
+[PASS] 30.1 0031 applied exactly once by the current service startup | rows=31 last=0031_aaas_api_key_v1.sql pre_rows=30
+[PASS] 30.2 pre-existing migration ledger rows are unchanged (0001-0030) | first=0001_publishing_core.sql last_pre=0030_orchestration_llm_calls.sql
+[PASS] 30.3 0031 created exactly the five additive tables | tables=aaas_api_keys,aaas_key_carriers,aaas_key_idempotency,aaas_key_mcp_grants,aaas_platform_configuration
+[PASS] 30.4 0031 added work-item key columns and integration kind | work_item_columns=key_id,task_id,capability_snapshot,capability_snapshot_hash kind=true
+[PASS] 30.5 old fixture rows are byte-identical on shared columns across the migration | pre=f676b4fb60f9f3b2f60515c3… post=f676b4fb60f9f3b2f60515c3…
+[PASS] 30.6 old Integration stays kind='legacy' (no backfill) | fixture_kind=legacy integrations=1
+[PASS] 30.7 old Work Items keep key_id NULL / no capability snapshot backfill | runs=11 non_null_key_id=0
+[PASS] 30.8 pre-migration queued Run was claimed and completed by the migrated Dispatcher (execution semantics) | before=queued after=succeeded run=be4932b5-eb58-45b9-bd92-aaed9813012f
+[PASS] 30.9 pre-migration running Run was recovered fail-closed after restart (EXECUTION_INTERRUPTED) | before=running after=failed run=6d20e21c-75db-4255-b1aa-d021d112fd28
+[PASS] 30.10 recovered running Run failed with EXECUTION_INTERRUPTED (no fabricated success) | error=EXECUTION_INTERRUPTED
+[PASS] 30.11 migrated service ready after startup | port=18865

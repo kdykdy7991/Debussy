@@ -1,0 +1,21 @@
+[PASS] 20.0 pre-migration HEAD complete HTTP service is ready | port=18865 pid-log=logs/pre-baseline-head.log
+[PASS] pre-L1 old oi_ token authenticates and reads a historical Run | status=200 run_status=completed
+[PASS] pre-L1b invalid oi_ token is rejected | status=401
+[PASS] pre-L2 old endpoint accepts prompt contract (202) | status=202 run=bdd3cb29-8265-4a0d-a51a-cd57b2251164
+[PASS] pre-L2b prompt Run executes through Dispatcher + fake model to completed | status=completed result=fixture t050 final answer
+[PASS] pre-L2c legacy Run MCP call authenticated with decrypted platform secret | auth=<drill-platform-secret> count=8 tool_calls=1
+[PASS] pre-L3 old endpoint accepts input contract and executes to completed | status=202 run=7646e98d-a981-47c7-bc15-0816c1e0350d final=completed
+[PASS] pre-L4 idempotent replay returns the same Run as completed | status=202 duplicate=true run=bdd3cb29-8265-4a0d-a51a-cd57b2251164 run_status=completed
+[PASS] pre-L4b idempotency key reused with a different body is rejected | status=409 code=EVENT_CONFLICT
+[PASS] pre-L5 old endpoint cancels a running Run | observed=running cancel_status=200 final=cancelled
+[PASS] pre-L6 historical Runs remain readable through the old endpoint | {"completedPrompt":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"completedInput":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"cancelled":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"cancelled","has_result":false,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"failed":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"failed","has_result":false,"has_error":true,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}}}
+[PASS] pre-L7 admin integration list includes the legacy Integration | status=200 listed=1
+[PASS] pre-L7b admin work-item list returns the integration's Runs | status=200 rows=7
+[PASS] pre-L7c admin work-item detail returns the Run | status=200
+[PASS] pre-L7d admin configuration projection is readable | status=200 keys=allowedModels,mcpServers,modelId,parameters,revision,skills,systemPrompt,versionId
+[PASS] pre-L7e admin catalog projection is readable | status=200 keys=applications,mcpServers,models,skills
+[PASS] pre-L7f admin projections reject missing admin token | status=401
+[PASS] pre-L8 admin debug-runs entry creates a Run that completes | status=202 run=bf6ebcf2-b1df-44bb-9d2e-067bc0f14d9e final=completed
+[PASS] pre-L9 old events entry accepts an event and the resulting work item completes | status=202 work_item=35b88d21-b992-4dee-92a7-fb763ba130f1 final=succeeded
+[PASS] pre-L10 usage projection is readable and reflects old usage events | status=200 totals={"inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,"requestCount":1}
+[NOTE] pre-migration HTTP baseline saved to logs/pre-migration-http-baseline.json

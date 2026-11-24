@@ -1,0 +1,18 @@
+redis name=aaas-t050-redis-11121926 port=18867
+phase base-fixtures exit=0 at=2026-11-12T19:26:43+08:00
+start name=pre-baseline-head build=head mode=normal port=18865 pid=2610052 at=2026-11-12T19:26:44+08:00
+phase pre-baseline exit=0 at=2026-11-12T19:26:49+08:00
+stop name=pre-baseline-head pid=2610052 exit=0 at=2026-11-12T19:26:49+08:00
+phase inflight-fixtures exit=0 at=2026-11-12T19:26:49+08:00
+start name=current-post build=current mode=normal port=18865 pid=2610887 at=2026-11-12T19:26:49+08:00
+phase migration-check exit=0 at=2026-11-12T19:26:52+08:00
+phase post-migration exit=0 at=2026-11-12T19:26:56+08:00
+stop name=current-post pid=2610887 exit=0 at=2026-11-12T19:26:56+08:00
+start name=rollback build=current mode=legacy port=18869 pid=2611645 at=2026-11-12T19:26:56+08:00
+phase rollback exit=0 at=2026-11-12T19:27:05+08:00
+stop name=rollback pid=2611645 exit=0 at=2026-11-12T19:27:05+08:00
+start name=restore build=current mode=normal port=18865 pid=2612870 at=2026-11-12T19:27:05+08:00
+phase restore exit=0 at=2026-11-12T19:27:07+08:00
+phase second-instance exit=0 at=2026-11-12T19:27:10+08:00
+stop name=restore pid=2612870 exit=0 at=2026-11-12T19:27:10+08:00
+assertions pass=124 fail=0 at=2026-11-12T19:27:10+08:00

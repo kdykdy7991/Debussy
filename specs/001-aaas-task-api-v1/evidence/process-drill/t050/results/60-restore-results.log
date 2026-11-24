@@ -1,0 +1,11 @@
+[PASS] 60.0 normal-mode complete HTTP service ready again | port=18865
+[PASS] 60.1 restart re-runs the migration ledger as a no-op (still exactly 31 rows, 0031 last) | rows=31 last=0031_aaas_api_key_v1.sql
+[PASS] 60.2 queued Key Run retained through rollback is claimed and completed after restore | status=completed result=fixture t050 final answer
+[PASS] 60.3 new-Key usage projection counts the executed retained Run | status=200 runs=4
+[PASS] 60.9b running Key task retained through rollback is settled fail-closed (EXECUTION_INTERRUPTED) after restore | state=failed error=EXECUTION_INTERRUPTED
+[PASS] 60.4 historical old Runs keep the pre-migration status and results after rollback + restore | {"completedPrompt":"completed","completedInput":"completed","cancelled":"cancelled","failed":"failed"}
+[PASS] 60.5 historical completed Run result is unchanged | result=t050 historical completed result
+[PASS] 60.6 old fixture immutable rows are unchanged across rollback + restore | pre=f676b4fb60f9f3b2f60515c3… final=f676b4fb60f9f3b2f60515c3…
+[PASS] 60.7 0031 schema and retained Key data survived the whole drill | tables=aaas_api_keys,aaas_key_carriers,aaas_key_idempotency,aaas_key_mcp_grants,aaas_platform_configuration migrations=31
+[PASS] 60.8 new-Key rows are still present after the full cycle | keys=1 carriers=1 idempotency=4
+[PASS] 60.9 carrier stays internal and hidden from old admin surface after restore | kind=internal_key_carrier

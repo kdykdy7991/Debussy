@@ -1,0 +1,24 @@
+cleanup_at=2026-11-12T19:27:10+08:00
+stopped pid from /tmp/t050-drill/logs/current-post.pid
+stopped pid from /tmp/t050-drill/logs/fake-mcp.pid
+stopped pid from /tmp/t050-drill/logs/fake-model.pid
+stopped pid from /tmp/t050-drill/logs/head-dryrun.pid
+stopped pid from /tmp/t050-drill/logs/head-probe.pid
+stopped pid from /tmp/t050-drill/logs/pre-baseline-head.pid
+stopped pid from /tmp/t050-drill/logs/restore.pid
+stopped pid from /tmp/t050-drill/logs/rollback.pid
+stopped fake server pid=2609594
+stopped fake server pid=2609944
+aaas-t050-redis-11121926
+redis container removed: aaas-t050-redis-11121926
+NOTICE:  database "aaas_t050_dryrun" does not exist, skipping
+DROP DATABASE
+dropped scratch db: aaas_t050_dryrun
+NOTICE:  database "aaas_t050_probe" does not exist, skipping
+DROP DATABASE
+dropped scratch db: aaas_t050_probe
+(node:2613829) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+remaining drill db: aaas_t050_20261112_1916
+remaining drill containers: 0
+remaining drill processes: 0

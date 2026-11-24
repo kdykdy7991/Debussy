@@ -1,0 +1,15 @@
+import { readFile,writeFile } from "node:fs/promises";
+import { PostgresClient } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/persistence/postgres/client.ts";
+import { OrchestrationStore } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/store.ts";
+import { WorkCredentialBox } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/credentials.ts";
+import { ApiKeyStore } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/api-key.ts";
+import { ApiKeyRunService } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/api-key-runs.ts";
+import { IdempotencyKeyring } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/orchestration/api-key-idempotency.ts";
+import { createPublishingRepositories } from "/home/hello/workspace/skdy-agent-acceptance/runtimes/pi/packages/server/src/persistence/postgres/repositories/index.ts";
+const f=JSON.parse(await readFile("/tmp/aaas-process-drill/fixture.json","utf8"));
+const tenant="17b0d6c2-6b39-42aa-89d9-7fbd4b078191", key=new Uint8Array(32).fill(21);
+const client=new PostgresClient({url:"postgresql://skdy:skdy123@127.0.0.1:5433/aaas_acceptance_20261112_1715"});
+const store=new OrchestrationStore(client,tenant,new WorkCredentialBox(key)),keys=new ApiKeyStore(client,tenant);
+const runs=new ApiKeyRunService({client,tenantId:tenant,store,keys,idempotency:new IdempotencyKeyring({masterKey:key}),repos:createPublishingRepositories(client)});
+const principal=await keys.authenticate(`Bearer ${f.api.token}`);f.pending=await runs.submit(principal,`resume-${Date.now()}`,{prompt:"reply",mcp_servers:[]});
+await writeFile("/tmp/aaas-process-drill/fixture.json",JSON.stringify(f),{mode:0o600});await client.close();console.log("queued fixture ready");

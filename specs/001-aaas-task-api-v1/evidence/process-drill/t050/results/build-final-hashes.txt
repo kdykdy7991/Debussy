@@ -1,0 +1,6 @@
+final_build_finished_at=2026-11-12T19:21:36+08:00
+ab1e12211c3c3d2852968f4e89b7188c1e4d4cdac7e7ee646266fa28d0cce9a9  packages/server/dist/web/cli.js
+807b47cb39ba8c013d74abafbe664ac6f18f16c913157b2ba7913c1ded2b2cad  packages/server/dist/index.js
+dist_tree_sha256=cfabefee7879721b1d573a68660392f7b2b2e6627fbc953c8e7e66b7654fa7e2
+migrations_in_dist=31
+coding_agent_dist_sha256=de74c5324f2b38317eb3f9ae36ef47b41e130a4501637a0e5fce555a3e1c065b

@@ -1,0 +1,8 @@
+head_build2_finished_at=2026-11-12T19:10:21+08:00
+EXIT:0
+ab1e12211c3c3d2852968f4e89b7188c1e4d4cdac7e7ee646266fa28d0cce9a9  packages/server/dist/web/cli.js
+807b47cb39ba8c013d74abafbe664ac6f18f16c913157b2ba7913c1ded2b2cad  packages/server/dist/index.js
+head_dist_tree_sha256=ac9e668db23beb351551c34a3c0b9dfb3733fbade9eccf47a519d8c96894bfa4
+head_dist_js_count=207
+head_migrations_in_dist=29
+de74c5324f2b38317eb3f9ae36ef47b41e130a4501637a0e5fce555a3e1c065b  packages/coding-agent/dist/index.js

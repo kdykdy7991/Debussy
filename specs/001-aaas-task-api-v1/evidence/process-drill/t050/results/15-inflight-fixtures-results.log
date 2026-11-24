@@ -1,0 +1,3 @@
+[PASS] 15.1 pre-migration queued Run is queued | id=be4932b5-eb58-45b9-bd92-aaed9813012f state=queued
+[PASS] 15.2 pre-migration running Run is running | id=6d20e21c-75db-4255-b1aa-d021d112fd28 state=running
+[PASS] 15.3 pre-migration immutable snapshot captured for every fixture Run | runs=11 checksum=f676b4fb60f9f3b2…

@@ -1,0 +1,3 @@
+[PASS] 10.1 legacy integration created through HEAD store | id=7f4b3911-6e05-4431-bdfb-e9a593928b0b name=t050-legacy
+[PASS] 10.2 four stable historical Runs created (completed-prompt/completed-input/cancelled/failed) | {"completedPrompt":{"run_id":"e9b6c7ca-3048-4fef-926d-0bc9377a6c3f","status":"queued","duplicate":false},"completedInput":{"run_id":"0bd0032e-6c35-4fd3-afb5-31fb9dd7193e","status":"queued","duplicate":false},"cancelled":{"run_id":"5cac445d-753c-4f7d-b717-742eca659ea8","status":"queued","duplicate":false},"failed":{"run_id":"acf87921-39df-4549-b74d-153c7c1114a1","status":"queued","duplicate":false}}
+[PASS] 10.3 pre-migration schema is 0001-0030 only | rows=30 last=0030_orchestration_llm_calls.sql

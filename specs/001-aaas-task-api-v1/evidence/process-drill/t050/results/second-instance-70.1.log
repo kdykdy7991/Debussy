@@ -1,0 +1,15 @@
+[PASS] 70.1 second normal instance fails startup on the tenant Dispatcher lock | exit=1
+--- second-instance process log ---
+(node:2613080) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+publishing enabled: control/data/runtime planes will be composed by embed/start.ts
+control plane ready: tenant 3d0960ac-c351-4303-b874-c6b2df46cb04 (existing)
+control plane HTTP handler mounted
+embed data plane composed: bootstrap + exchange + conversations + dev turn + realtime
+Error: Another orchestration dispatcher already owns this tenant
+    at startOrchestrationDispatcher (file:///tmp/t050-build/packages/server/dist/orchestration/dispatcher.js:14:15)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async composeOrchestration (file:///tmp/t050-build/packages/server/dist/orchestration/compose.js:85:22)
+    at async startWebServer (file:///tmp/t050-build/packages/server/dist/web/start.js:243:29)
+    at async main (file:///tmp/t050-build/packages/server/dist/web/cli.js:144:20)
+SECOND_INSTANCE_EXIT=1

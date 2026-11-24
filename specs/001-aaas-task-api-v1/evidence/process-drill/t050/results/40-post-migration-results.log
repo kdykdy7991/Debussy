@@ -1,0 +1,44 @@
+[PASS] 40.0 current complete HTTP service ready after migration | port=18865
+[PASS] post-L1 old oi_ token authenticates and reads a historical Run | status=200 run_status=completed
+[PASS] post-L1b invalid oi_ token is rejected | status=401
+[PASS] post-L2 old endpoint accepts prompt contract (202) | status=202 run=53daccd8-f958-458a-b024-acdfea1c8a0b
+[PASS] post-L2b prompt Run executes through Dispatcher + fake model to completed | status=completed result=fixture t050 final answer
+[PASS] post-L2c legacy Run MCP call authenticated with decrypted platform secret | auth=<drill-platform-secret> count=16 tool_calls=2
+[PASS] post-L3 old endpoint accepts input contract and executes to completed | status=202 run=8dad7cc2-9cec-4121-ba68-93542297b1c6 final=completed
+[PASS] post-L4 idempotent replay returns the same Run as completed | status=202 duplicate=true run=53daccd8-f958-458a-b024-acdfea1c8a0b run_status=completed
+[PASS] post-L4b idempotency key reused with a different body is rejected | status=409 code=EVENT_CONFLICT
+[PASS] post-L5 old endpoint cancels a running Run | observed=running cancel_status=200 final=cancelled
+[PASS] post-L6 historical Runs remain readable through the old endpoint | {"completedPrompt":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"completedInput":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"completed","has_result":true,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"cancelled":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"cancelled","has_result":false,"has_error":false,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}},"failed":{"status":200,"shape":{"keys":["agent_version","completed_at","configuration_revision","created_at","error","external_ref","integration_id","metadata","result","run_id","started_at","status"],"status":"failed","has_result":false,"has_error":true,"agent_version":"pav_0e4a6f9d-8c4a-40b8-b280-e1780662aee8"}}}
+[PASS] post-L7 admin integration list includes the legacy Integration | status=200 listed=1
+[PASS] post-L7b admin work-item list returns the integration's Runs | status=200 rows=14
+[PASS] post-L7c admin work-item detail returns the Run | status=200
+[PASS] post-L7d admin configuration projection is readable | status=200 keys=allowedModels,mcpServers,modelId,parameters,revision,skills,systemPrompt,versionId
+[PASS] post-L7e admin catalog projection is readable | status=200 keys=applications,mcpServers,models,skills
+[PASS] post-L7f admin projections reject missing admin token | status=401
+[PASS] post-L8 admin debug-runs entry creates a Run that completes | status=202 run=34689919-c956-45a2-ba36-7fd3e5caa97d final=completed
+[PASS] post-L9 old events entry accepts an event and the resulting work item completes | status=202 work_item=c870388b-70de-410c-91c2-d7100b1e30cf final=succeeded
+[PASS] post-L10 usage projection is readable and reflects old usage events | status=200 totals={"inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,"requestCount":1}
+[PASS] 40.1 historical Run projection matches the pre-migration baseline (status + field set) | {"completedPrompt":"completed→completed","completedInput":"completed→completed","cancelled":"cancelled→cancelled","failed":"failed→failed"}
+[PASS] 40.2 admin configuration projection field set is unchanged | pre=["allowedModels","mcpServers","modelId","parameters","revision","skills","systemPrompt","versionId"] post=["allowedModels","mcpServers","modelId","parameters","revision","skills","systemPrompt","versionId"]
+[PASS] 40.3 embed usage totals are unchanged by the migration | pre={"inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,"requestCount":1} post={"inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,"requestCount":1}
+[PASS] 40.5 admin binds the platform configuration + tool credential mapping | status=200
+[PASS] 40.4 admin creates a new API Key (201, ak_ token returned once) | status=201 key_id=a3ea5fd8-adf7-488c-85cf-beba86eef75a token=ak_a3ea5fd8-adf7-488c-85cf-beba86eef75a.<secret:43 chars>
+[PASS] 40.6 admin grants the MCP Server to the Key | status=200
+[PASS] 40.7 new entry exposes granted MCP Server metadata (credential parameters hidden) | status=200
+[PASS] 40.8 new entry submits and executes a Key Run to completed | submit=202 run=35c6f81d-7b07-4de3-9e1e-dc43f2e89987 final=completed
+[PASS] 40.9 new entry idempotent replay returns the same completed Run | status=202 duplicate=true
+[PASS] 40.10 new entry queries and cancels a running Key Run | cancel_status=200 final=true
+[PASS] 40.11 new entry usage projection is readable | status=200 runs=2
+[PASS] 40.12 admin key list contains the created Key | status=200 keys=1
+[PASS] 40.13 old admin integration list hides the internal Key carrier | status=200 carrier=42257ddf-8e87-40ab-a3a0-b90a65505dca listed=1
+[PASS] 40.14 old admin work-item list hides Key Runs (carrier-scoped query returns none) | status=200
+[PASS] 40.15 old admin configuration entry rejects a known carrier id | status=404
+[PASS] 40.16 old admin write entry rejects a known carrier id | status=404
+[PASS] 40.17 old admin debug-runs entry rejects a known carrier id | status=404
+[PASS] 40.18 old entry cannot read or cancel a Key Run | read=404 cancel=404
+[PASS] 40.19 Key Run is internally key-owned with a frozen capability snapshot; carrier is internal | key_id=a3ea5fd8-adf7-488c-85cf-beba86eef75a carrier_kind=internal_key_carrier snapshot_hash_len=64
+[PASS] 40.20 new-Key Run MCP call used the task credential, not the platform secret | expected auth=Bearer <drill-key-connection-secret>
+[PASS] 40.21 three legacy hold Runs occupy the Dispatcher (queue retained) | ["4c526c13-19fa-4cf4-8536-3fd93036f5fe","55943c99-2e74-4ba2-9ea4-fc1309507d3b","1a71f677-10da-4a55-be15-c621429c6fbe"]
+[PASS] 40.24 a second Key Run is retained as running for the rollback window | run=7f29dcd9-5f44-44ac-ba1c-dabf8b85daf5 submit=202
+[PASS] 40.22 new Key Run accepted via HTTP and retained as queued for the rollback phase | run=039cb8b4-9dbd-4d12-8fcb-2b494af8d42e status=queued
+[PASS] 40.23 old entry projects legacy queued/running states after migration | queued=queued running=running
