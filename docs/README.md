@@ -1,5 +1,7 @@
 # 项目文档
 
+- [项目总结](./project/README.md)：真实业务案例、实现链路、验收效果和术语。
+
 - [开发指南](./DEVELOPMENT.md)：本地环境、启动与检查。
 - [开发治理](../.specify/memory/constitution.md)：三级 SDD；日常开发共享入口见根目录 `AGENTS.md`。
 - AaaS V1 现行需求与设计入口：[规格](../specs/001-aaas-task-api-v1/spec.md)、[契约](../specs/001-aaas-task-api-v1/contracts.md)、[方案](../specs/001-aaas-task-api-v1/plan.md)；实施及验证状态结合该目录已有 Tasks 和关联证据核对，不将计划视为已实现。
