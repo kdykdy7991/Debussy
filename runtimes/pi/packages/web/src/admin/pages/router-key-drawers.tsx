@@ -87,6 +87,7 @@ export function RouterCapabilitiesDrawer({
 	const [addingMcp, setAddingMcp] = useState(false);
 	const [skills, setSkills] = useState<Record<string, SkillDetail>>({});
 	const [draft, setDraft] = useState(emptyCapabilities);
+	const [credentialEdits, setCredentialEdits] = useState<Record<string, string | null>>({});
 	const [parameterEdits, setParameterEdits] = useState<ModelParameterEdits>({});
 	const [advanced, setAdvanced] = useState<string | null>(null);
 	const [confirmed, setConfirmed] = useState(false);
@@ -121,6 +122,7 @@ export function RouterCapabilitiesDrawer({
 				setCatalog(directory.status === "fulfilled" ? directory.value : null);
 				setCatalogError(directory.status === "rejected" ? errorText(directory.reason) : "");
 				setDraft(normalized);
+				setCredentialEdits({});
 				setAddingMcp(false);
 				setParameterEdits({});
 				setAdvanced(null);
@@ -193,9 +195,14 @@ export function RouterCapabilitiesDrawer({
 	const candidate = parameters.parameters
 		? { ...draft, model: { ...draft.model, parameters: parameters.parameters } }
 		: null;
+	const toolCredentials = Object.fromEntries(
+		Object.entries(credentialEdits).filter(([id, value]) =>
+			value !== "" && draft.mcp_servers.some((entry) => entry.server_id === id),
+		),
+	);
 	const dirty =
 		settings !== null &&
-		(candidate === null || !sameKeyConfiguration(settings.capabilities ?? emptyCapabilities, candidate));
+		(Object.keys(toolCredentials).length > 0 || candidate === null || !sameKeyConfiguration(settings.capabilities ?? emptyCapabilities, candidate));
 	const missingTools = draft.mcp_servers.find((item) => item.tool_allowlist.length === 0);
 	const invalidPolicy = policyFields.find(({ field, max }) => {
 		const value = draft.execution_policy[field];
@@ -234,10 +241,12 @@ export function RouterCapabilitiesDrawer({
 	function save() {
 		if (!canSave || !settings || !candidate) return;
 		void act("saving", async () => {
-			const result = await api.request<Pick<RouterKeySettings, "scope" | "capabilityRevision">>(path, "PUT", {
+			const result = await api.request<Pick<RouterKeySettings, "scope" | "capabilityRevision" | "configuredToolCredentials">>(path, "PUT", {
 				expected_revision: settings.capabilityRevision,
 				capabilities: candidate,
+				...(Object.keys(toolCredentials).length ? { tool_credentials: toolCredentials } : {}),
 			});
+			setCredentialEdits({});
 			setSettings({ ...settings, ...result, capabilities: candidate });
 			setDraft(candidate);
 			setParameterEdits({});
@@ -514,28 +523,48 @@ export function RouterCapabilitiesDrawer({
 									)}
 									{draft.mcp_servers.length === 0 && <p className={styles.resourceEmpty}>尚未添加 MCP 服务</p>}
 									{draft.mcp_servers.map((item) => (
-										<McpResource
-											key={item.server_id}
-											item={item}
-											detail={mcp[item.server_id]}
-											disabled={locked}
-											onChange={(next) =>
-												updateDraft({
-													...draft,
-													mcp_servers: draft.mcp_servers.map((entry) =>
-														entry.server_id === item.server_id ? next : entry,
-													),
-												})
-											}
-											onRemove={() =>
-												updateDraft({
-													...draft,
-													mcp_servers: draft.mcp_servers.filter(
-														(entry) => entry.server_id !== item.server_id,
-													),
-												})
-											}
-										/>
+										<div key={item.server_id}>
+											<McpResource
+												item={item}
+												detail={mcp[item.server_id]}
+												disabled={locked}
+												onChange={(next) =>
+													updateDraft({
+														...draft,
+														mcp_servers: draft.mcp_servers.map((entry) =>
+															entry.server_id === item.server_id ? next : entry,
+														),
+													})
+												}
+												onRemove={() =>
+													updateDraft({
+														...draft,
+														mcp_servers: draft.mcp_servers.filter(
+															(entry) => entry.server_id !== item.server_id,
+														),
+													})
+												}
+											/>
+											<label>
+												工具业务凭据
+												<input
+													type="password"
+													autoComplete="new-password"
+													maxLength={4096}
+													placeholder={settings?.configuredToolCredentials?.includes(item.server_id) ? "已配置，输入可替换" : "输入业务凭据"}
+													disabled={locked}
+													value={credentialEdits[item.server_id] ?? ""}
+													onChange={(event) => setCredentialEdits({ ...credentialEdits, [item.server_id]: event.target.value })}
+												/>
+											</label>
+											{settings?.configuredToolCredentials?.includes(item.server_id) && (
+												<button type="button" disabled={locked} onClick={() =>
+													setCredentialEdits({ ...credentialEdits, [item.server_id]: credentialEdits[item.server_id] === null ? "" : null })
+												}>
+													{credentialEdits[item.server_id] === null ? "撤销清除" : "清除凭据"}
+												</button>
+											)}
+										</div>
 									))}
 								</ConfigurationSection>
 								<ConfigurationSection

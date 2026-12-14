@@ -246,7 +246,7 @@ HTTP 201/202 表示受理。保存响应中的 `operation_id`，按约 2 秒起�
 
 - 网络超时、连接中断或 5xx 后，如果需要重试同一次写入，保留原请求正文及原幂等键。正文包括本轮的凭据及 MCP 选择。重复受理返回原 ID 和 `duplicate:true`，创建仍为 201，追加仍为 202。受理包络仍显示初始状态，应 GET 查询实际状态。
 - 同一作用域内用同键发送不同内容，返回 `409 IDEMPOTENCY_CONFLICT`。新业务动作使用新键。补发一轮已失败的执行属于新动作，先确认 Task 未取消。
-- 排队默认预算 1 小时，常规执行预算最多 120 秒，凭据窗口可更早到期。凭据窗口由平台配置，最高 30 分钟，无续期接口。HTTP 请求超时和 Operation 执行超时分别处理。
+- 排队默认预算 1 小时，常规执行预算最多 300 秒，凭据窗口可更早到期。凭据窗口由平台配置，最高 30 分钟，无续期接口。HTTP 请求超时和 Operation 执行超时分别处理。
 - 前序失败会取消当时已排队的后续轮次，取消原因为 `PREDECESSOR_FAILED`。未永久取消的 Task 仍可接收新输入。避免一次排入过多依赖前序结果的轮次。
 
 | HTTP | error.code | 调用方处理 |
@@ -284,7 +284,8 @@ HTTP 200 查询到 Operation 失败时，按执行错误码处置。常见执行
 - 列表的 `data` 为数组，元素含 `server_id`、`name`、`description`、`revision`、`tool_count`、`authentication`、`credential_requirements.tool_credential`。
 - 详情还含 `tools`（工具名、描述及公开 `input_schema`）和 `required_credentials`（凭据 ID、范围、是否必须，部分条目有工具名和参数名）。`authentication` 描述平台如何连接 Server。连接凭据由平台配置。
 - `mcp_servers` 省略时选该 Key 有效范围内全部 Server，`[]` 禁用本轮 MCP，非空数组只选列出的已授权 Server，最多 8 项。选择 Server 后，模型根据输入决定是否调用其中的授权工具。想做纯模型验收，请同时确认 Key 未授权本地工具。
-- 对所有已选且要求业务凭据的 Server，在本轮通过 `credentials.servers[server_id].tool_credential` 传值，即使模型最终没有调用。每个 Operation 独立提供。每个值长 4–4,096 字符，无需凭据的 Server 不传条目。不要把凭据写入 `prompt`、`input`、工具公开参数、幂等键或日志。
+- 对所有已选且要求业务凭据的 Server，可由管理员在 Key 的 MCP 配置中预先填写工具业务凭据。调用方此时可以省略 `mcp_servers` 和 `credentials`。如需为本轮指定身份，通过 `credentials.servers[server_id].tool_credential` 传值并优先使用。未配置托管凭据时，每轮仍需传值。Server Revision 变更后需要重新配置托管凭据。每个值长 4–4,096 字符，无需凭据的 Server 不传条目。不要把凭据写入 `prompt`、`input`、工具公开参数、幂等键或日志。
+- Router 单次 MCP 返回按序列化 JSON 的 UTF-8 字节数检查，上限为 256 KiB。超限返回 `MCP_RESULT_BLOCKED`。历史恢复单次预算为 64 KiB。
 
 列表成功示例（当前 Key 无 MCP 授权）。
 

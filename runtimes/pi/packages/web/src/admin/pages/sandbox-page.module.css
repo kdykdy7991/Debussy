@@ -356,6 +356,35 @@
 .rowStatus { font-weight: 650; }
 .detailLink { color: #0659d5; text-decoration: none; font-weight: 650; }
 .detailLink:hover { text-decoration: underline; }
+.egressForm { display: grid; gap: 8px; padding: 12px 16px 16px; }
+.egressForm label { font-weight: 650; }
+.egressForm p { margin: 0; }
+.egressForm textarea {
+	width: 100%;
+	box-sizing: border-box;
+	resize: vertical;
+	padding: 8px;
+	border: 1px solid #cbd5e1;
+	border-radius: 6px;
+	color: inherit;
+	font: inherit;
+}
+.bashDetails { padding: 12px 0; white-space: normal; }
+.bashDetails header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+.bashDetails article { margin-top: 12px; padding: 12px; border: 1px solid #edf1f7; border-radius: 8px; }
+.bashDetails dl { margin: 8px 0 0; }
+.bashDetails dt { font-weight: 650; }
+.bashDetails dd { margin: 4px 0 8px; }
+.bashDetails pre {
+	margin: 0;
+	max-height: 16rem;
+	overflow: auto;
+	overflow-wrap: anywhere;
+	padding: 8px 12px;
+	border-radius: 6px;
+	background: #eef3fa;
+	white-space: pre-wrap;
+}
 
 .empty, .loading, .error { padding: 14px 17px; color: var(--sandbox-muted); }
 .error { border: 1px solid #efd6dc; border-radius: 9px; background: #fff3f5; color: #9b2339; }

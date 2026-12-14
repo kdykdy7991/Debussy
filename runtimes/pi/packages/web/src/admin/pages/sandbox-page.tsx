@@ -1,18 +1,20 @@
 import type {
+	AdminSandboxEgressPolicy,
 	AdminSandboxEnvironment,
 	AdminSandboxStatistics,
 	SandboxExecutionStatus,
 } from "@earendil-works/pi-protocol";
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../conversation/copy-text.ts";
-import { AaasKeysApi } from "../api/aaas-keys-api.ts";
+import { AaasKeysApi, AaasKeysApiError } from "../api/aaas-keys-api.ts";
 import { AuroraButton } from "../aurora/Button.tsx";
 import { AuroraPageHeader } from "../aurora/PageHeader.tsx";
 import { AuroraPillTabs } from "../aurora/PillTabs.tsx";
 import { AuroraSearchBox } from "../aurora/SearchBox.tsx";
 import { useAdminAuth } from "../auth/admin-auth-context.tsx";
-import { beijingDate } from "../beijing-time.ts";
+import { formatBeijingMillis } from "../beijing-time.ts";
 import { errorMessage } from "./orchestration-ui.ts";
+import type { RouterTrajectoryCall } from "./router-operation-trajectory.tsx";
 import { SandboxDistribution, SandboxTrend } from "./sandbox-charts.tsx";
 import { SandboxIcon } from "./sandbox-icons.tsx";
 import styles from "./sandbox-page.module.css";
@@ -89,7 +91,11 @@ export function SandboxEnvironmentView({
 		{ label: "执行方式", value: "按 Bash 调用独立启动", icon: "zap" },
 		{ label: "运行环境", value: "共享只读运行根", icon: "layers" },
 		{ label: "工作区", value: "Task 隔离，跨 Operation 保留", icon: "folder" },
-		{ label: "网络", value: "独立网络命名空间", icon: "network" },
+		{
+			label: "网络",
+			value: data.available && data.network === "allowlisted_proxy" ? "白名单代理" : "独立网络命名空间",
+			icon: "network",
+		},
 	] as const;
 
 	return (
@@ -263,7 +269,120 @@ const reasonLabels: Record<string, string> = {
 	SANDBOX_CLEANUP_UNCONFIRMED: "清理结果未确认",
 };
 
+type BashCallPage = { entries: RouterTrajectoryCall[]; next_cursor: string | null };
+
+function SandboxBashDetails({ row }: { row: AdminSandboxStatistics["recent"][number] }) {
+	const { controller } = useAdminAuth();
+	const [page, setPage] = useState<BashCallPage>();
+	const [after, setAfter] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
+	const [error, setError] = useState("");
+	const [loading, setLoading] = useState(true);
+	const legacyTrajectory = useRef(false);
+	const { keyId, operationId } = row;
+	const operationUrl = `/conversations/router/${keyId}/${row.taskId}/${operationId}`;
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the same page.
+	useEffect(() => {
+		const abort = new AbortController();
+		const query = new URLSearchParams(legacyTrajectory.current ? {} : { kind: "bash" });
+		if (after) query.set("after", after);
+		const path = `/${keyId}/router/operations/${operationId}/trajectory`;
+		const api = new AaasKeysApi(controller);
+		void api
+			.request<BashCallPage>(`${path}?${query}`, "GET", undefined, abort.signal)
+			.catch((cause: unknown) => {
+				if (
+					abort.signal.aborted ||
+					after ||
+					legacyTrajectory.current ||
+					!(cause instanceof AaasKeysApiError && cause.status === 400 && cause.code === "INVALID_REQUEST")
+				)
+					throw cause;
+				legacyTrajectory.current = true;
+				return api.request<BashCallPage>(path, "GET", undefined, abort.signal);
+			})
+			.then(
+				(data) => {
+					if (abort.signal.aborted) return;
+					const entries = data.entries.filter((call) => call.kind === "bash");
+					setPage((previous) => ({
+						...data,
+						entries: after && previous ? [...previous.entries, ...entries] : entries,
+					}));
+					setLoading(false);
+				},
+				(cause: unknown) => {
+					if (abort.signal.aborted) return;
+					setError(errorMessage(cause));
+					setLoading(false);
+				},
+			);
+		return () => abort.abort();
+	}, [after, attempt, controller, keyId, operationId]);
+
+	return (
+		<section className={styles.bashDetails} aria-label="Bash 执行详情">
+			<header>
+				<strong>该 Operation 的 Bash 调用</strong>
+				<a className={styles.detailLink} href={`#${operationUrl}`}>
+					打开 Router 执行详情
+				</a>
+			</header>
+			{page?.entries.map((call) => (
+				<article key={call.id}>
+					<strong>
+						<time dateTime={call.started_at}>{formatBeijingMillis(call.started_at)}</time>
+						{" · "}
+						{call.outcome === "error" ? "失败" : call.outcome === "success" ? "成功" : "未记录结果"}
+					</strong>
+					<dl>
+						<dt>命令</dt>
+						<dd>
+							<pre>{call.bash?.command || "未留存命令"}</pre>
+						</dd>
+						<dt>输出（含错误信息）</dt>
+						<dd>
+							<pre>{call.bash?.output || "无可展示的输出"}</pre>
+						</dd>
+					</dl>
+				</article>
+			))}
+			{page?.entries.length === 0 && !page.next_cursor && <p>该 Operation 未留存可展示的 Bash 调用。</p>}
+			{loading && <output>正在读取 Bash 调用…</output>}
+			{error && (
+				<div role="alert">
+					{error}{" "}
+					<AuroraButton
+						size="sm"
+						onClick={() => {
+							setLoading(true);
+							setError("");
+							setAttempt((value) => value + 1);
+						}}
+					>
+						重试
+					</AuroraButton>
+				</div>
+			)}
+			{page?.next_cursor && !error && (
+				<AuroraButton
+					size="sm"
+					disabled={loading}
+					onClick={() => {
+						setLoading(true);
+						setAfter(page.next_cursor);
+					}}
+				>
+					加载更多 Bash 调用
+				</AuroraButton>
+			)}
+		</section>
+	);
+}
+
 export function SandboxStatisticsView({ data }: { data: AdminSandboxStatistics }) {
+	const [expandedId, setExpandedId] = useState<string>();
 	const metrics = [
 		{ label: "执行次数", value: data.total.toLocaleString(), icon: "terminal" },
 		{ label: "成功率", value: data.successRate === null ? "—" : percent.format(data.successRate), icon: "check" },
@@ -309,10 +428,9 @@ export function SandboxStatisticsView({ data }: { data: AdminSandboxStatistics }
 							</thead>
 							<tbody>
 								{data.recent.map((row) => {
-									const started = new Date(row.startedAt);
-									const time = Number.isNaN(started.getTime())
-										? "—"
-										: beijingDate(started).toISOString().slice(0, 19).replace("T", " ");
+									const time = formatBeijingMillis(row.startedAt);
+									const expanded = expandedId === row.id;
+									const detailId = `sandbox-bash-${row.id}`;
 									const exitCode = row.reason?.match(/^EXIT_(\d+)$/)?.[1];
 									const reason = row.reason
 										? exitCode
@@ -322,48 +440,60 @@ export function SandboxStatisticsView({ data }: { data: AdminSandboxStatistics }
 											? "正常退出"
 											: "—";
 									return (
-										<tr key={row.id}>
-											<td>
-												<time dateTime={row.startedAt}>{time}</time>
-											</td>
-											<td>
-												<code title={`${row.taskId} / ${row.operationId}`}>
-													{row.taskId.slice(0, 8)} / {row.operationId.slice(0, 8)}
-												</code>
-											</td>
-											<td>
-												<span className={styles.inlineIcon}>
-													<SandboxIcon name="terminal" size={16} />
-													{row.tool}
-												</span>
-											</td>
-											<td>
-												<span className={styles.rowStatus} data-tone={row.status}>
-													<SandboxIcon
-														name={
-															row.status === "success"
-																? "check"
-																: row.status === "timeout"
-																	? "clock"
-																	: "error"
-														}
-														size={14}
-													/>
-													{statusLabels[row.status]}
-												</span>
-											</td>
-											<td>{duration(row.durationMs)}</td>
-											<td title={row.reason ?? undefined}>{reason}</td>
-											<td>
-												<a
-													className={styles.detailLink}
-													href={`#/conversations/router/${row.keyId}/${row.taskId}/${row.operationId}`}
-													aria-label={`查看详情 ${row.operationId}`}
-												>
-													查看详情 <SandboxIcon name="arrow" size={14} />
-												</a>
-											</td>
-										</tr>
+										<Fragment key={row.id}>
+											<tr>
+												<td>
+													<time dateTime={row.startedAt}>{time}</time>
+												</td>
+												<td>
+													<code title={`${row.taskId} / ${row.operationId}`}>
+														{row.taskId.slice(0, 8)} / {row.operationId.slice(0, 8)}
+													</code>
+												</td>
+												<td>
+													<span className={styles.inlineIcon}>
+														<SandboxIcon name="terminal" size={16} />
+														{row.tool}
+													</span>
+												</td>
+												<td>
+													<span className={styles.rowStatus} data-tone={row.status}>
+														<SandboxIcon
+															name={
+																row.status === "success"
+																	? "check"
+																	: row.status === "timeout"
+																		? "clock"
+																		: "error"
+															}
+															size={14}
+														/>
+														{statusLabels[row.status]}
+													</span>
+												</td>
+												<td>{duration(row.durationMs)}</td>
+												<td title={row.reason ?? undefined}>{reason}</td>
+												<td>
+													<AuroraButton
+														size="sm"
+														variant="ghost"
+														aria-expanded={expanded}
+														aria-controls={expanded ? detailId : undefined}
+														aria-label={`${expanded ? "收起" : "查看"} Bash 详情 ${time}`}
+														onClick={() => setExpandedId(expanded ? undefined : row.id)}
+													>
+														{expanded ? "收起详情" : "查看详情"}
+													</AuroraButton>
+												</td>
+											</tr>
+											{expanded && (
+												<tr id={detailId}>
+													<td colSpan={7}>
+														<SandboxBashDetails row={row} />
+													</td>
+												</tr>
+											)}
+										</Fragment>
 									);
 								})}
 							</tbody>
@@ -379,15 +509,127 @@ export function SandboxStatisticsView({ data }: { data: AdminSandboxStatistics }
 
 type SandboxData = AdminSandboxEnvironment | AdminSandboxStatistics;
 
+function SandboxEgressEditor({ onSaved }: { onSaved: () => void }) {
+	const { controller } = useAdminAuth();
+	const [policy, setPolicy] = useState<AdminSandboxEgressPolicy>();
+	const [draft, setDraft] = useState("");
+	const [error, setError] = useState("");
+	const [saved, setSaved] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const pendingSave = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		const abort = new AbortController();
+		void new AaasKeysApi(controller)
+			.request<AdminSandboxEgressPolicy>("/sandbox/egress", "GET", undefined, abort.signal)
+			.then(
+				(data) => {
+					if (abort.signal.aborted) return;
+					setPolicy(data);
+					setDraft(data.entries.join("\n"));
+				},
+				(cause: unknown) => {
+					if (!abort.signal.aborted) setError(errorMessage(cause));
+				},
+			);
+		return () => {
+			abort.abort();
+			pendingSave.current?.abort();
+		};
+	}, [controller]);
+
+	async function save() {
+		if (!policy || saving) return;
+		const abort = new AbortController();
+		pendingSave.current = abort;
+		setSaving(true);
+		setSaved(false);
+		setError("");
+		try {
+			const data = await new AaasKeysApi(controller).request<AdminSandboxEgressPolicy>(
+				"/sandbox/egress",
+				"PUT",
+				{
+					entries: draft
+						.split(/[\n,]+/)
+						.map((entry) => entry.trim())
+						.filter(Boolean),
+					expected_revision: policy.revision,
+				},
+				abort.signal,
+			);
+			if (abort.signal.aborted) return;
+			setPolicy(data);
+			setDraft(data.entries.join("\n"));
+			setSaved(true);
+			onSaved();
+		} catch (cause) {
+			if (!abort.signal.aborted) setError(errorMessage(cause));
+		} finally {
+			if (!abort.signal.aborted) setSaving(false);
+		}
+	}
+
+	return (
+		<section className={styles.card} aria-labelledby="sandbox-egress-heading">
+			<header className={styles.panelHeader}>
+				<h2 id="sandbox-egress-heading">出站地址白名单</h2>
+			</header>
+			<form
+				className={styles.egressForm}
+				onSubmit={(event) => {
+					event.preventDefault();
+					void save();
+				}}
+			>
+				<label htmlFor="sandbox-egress-entries">允许访问的 IPv4 地址</label>
+				<p id="sandbox-egress-hint">每行只填一个 IPv4 地址。留空后保存会切换到离线模式。</p>
+				{policy?.entries.some((entry) => entry.includes(":")) && (
+					<p>现有的带端口条目仍按原端口生效。重新保存前，请将要保留的条目改为只填写 IP。</p>
+				)}
+				<textarea
+					id="sandbox-egress-entries"
+					rows={4}
+					value={draft}
+					aria-describedby="sandbox-egress-hint"
+					placeholder="192.0.2.10"
+					disabled={!policy || saving}
+					onChange={(event) => {
+						setDraft(event.currentTarget.value);
+						setSaved(false);
+					}}
+				/>
+				<div>
+					<AuroraButton
+						size="sm"
+						type="submit"
+						disabled={!policy || saving || draft === policy.entries.join("\n")}
+					>
+						{saving ? "保存中…" : "保存白名单"}
+					</AuroraButton>
+				</div>
+				{saved && <output>白名单已保存，从下一次 Bash 调用生效。</output>}
+				{error && (
+					<p className={styles.error} role="alert">
+						{error}
+					</p>
+				)}
+				{!policy && !error && <output>正在读取白名单…</output>}
+			</form>
+		</section>
+	);
+}
+
 export function AdminSandboxPage() {
 	const { controller, snapshot } = useAdminAuth();
 	const [tab, setTab] = useState<(typeof tabs)[number]["value"]>("environment");
 	const [hours, setHours] = useState("24");
 	const [revision, setRevision] = useState(0);
+	const [probeRevision, setProbeRevision] = useState(0);
 	const [search, setSearch] = useState("");
 	const [response, setResponse] = useState<{ key: string; data: SandboxData } | { key: string; error: string }>();
 	const path = tab === "environment" ? "/sandbox/environment" : `/sandbox/statistics?hours=${hours}`;
-	const key = `${path}:${revision}`;
+	const key = `${path}:${revision}:${probeRevision}`;
 	const current = response?.key === key && snapshot.state === "connected" ? response : undefined;
 	const data = current && "data" in current ? current.data : undefined;
 	const environment = data && "provider" in data ? data : undefined;
@@ -479,6 +721,9 @@ export function AdminSandboxPage() {
 				/>
 			</div>
 			<div className={styles.content} role="tabpanel" aria-label={tab === "environment" ? "运行环境" : "执行统计"}>
+				{tab === "environment" && snapshot.state === "connected" && (
+					<SandboxEgressEditor key={revision} onSaved={() => setProbeRevision((value) => value + 1)} />
+				)}
 				{content}
 			</div>
 		</section>

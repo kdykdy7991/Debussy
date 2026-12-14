@@ -13,7 +13,7 @@
 
 创建请求体仅含 prompt、可选 mcp_servers 和 credentials；追加请求体以 input 替代 prompt。受理时使用 Key 当前能力并冻结快照，工具凭据有效期由平台控制。
 
-Router MCP 连接认证使用管理中心当前平台凭据，业务敏感参数由每次请求提供。改造前受理的排队 Operation 继续执行时忽略旧连接凭据，工具凭据仍按原有效期和快照校验。
+Router MCP 连接认证使用管理中心当前平台凭据，业务敏感参数使用请求凭据，省略时使用管理员绑定到 Key 和 Server Revision 的加密业务凭据。创建和追加均支持该行为，禁用 MCP 时不使用业务凭据。管理端只返回配置状态，支持替换及清除。改造前受理的排队 Operation 继续执行时忽略旧连接凭据，工具凭据仍按原有效期和快照校验。
 
 - **FR-R01 身份与归属**：Task 与 Operation 均带租户和 Key 归属；跨租户、跨 Task 引用由数据库拒绝。Task 取消为永久状态。
 - **FR-R02 输入与历史**：创建 Task 的 `prompt` 与追加的 `input` 都是普通 User 输入；正文只存于 `user.message` History 事件的 `payload.text`，Operation 以 `input_event_sequence` 引用该事件，Task 不保留副本。History 只有一个递增 sequence，可保存 User/Assistant/工具往返原始事实；公开 Events 是按类型绑定严格 payload 的投影，不暴露模型思考、工具原始参数或原始返回。按 Operation 顺序继承所有已受理输入，包括失败与排队后取消的输入；当前输入只注入一次，后序输入不可提前可见。失败的部分输出和工具结果不自动进入后续 Context。平台安全指令与执行权限独立于用户输入。
@@ -21,13 +21,17 @@ Router MCP 连接认证使用管理中心当前平台凭据，业务敏感参数
 - **FR-R04 Task 状态**：`active`＝有排队/运行 Operation 或未解除执行占用；`idle`＝无排队/运行且无占用；`canceled`＝永久终止（物理清理可仍在进行）。状态从取消标记、队列和占用推导。
 - **FR-R05 幂等与归属隔离**：两个写入入口要求 `Idempotency-Key`，作用域 `(tenant_id, key_id, request_scope, scope_id, idempotency_key)`。创建的 `scope_id` 是 Key ID，追加的 `scope_id` 是 Task ID。同键同请求返回原资源且 `duplicate: true`，内容变化 409。其他 Key 与不存在的资源返回相同不可访问响应。
 - **FR-R06 游标与事件**：事件按 Task 内单调递增 sequence 暴露，以不透明游标读取；每个执行事件带 Operation ID，Task 级事件可为空；进度事件只允许安全字段白名单。
-- **FR-R07 凭据与有效期**：MCP 连接使用管理中心平台凭据；调用方按 Server 提交所需工具业务凭据，Operation 保存其密封引用和有效期。V1 每 Task 最多等待 4 个 Operation，排队默认 1 小时，业务凭据有效期上限 30 分钟；受理时按前序剩余预算、本次执行预算和余量保守检查凭据窗口，领取及工具调用前复验；无续期接口。
+- **FR-R07 凭据与有效期**：MCP 连接使用管理中心平台凭据；平台按 Server 解析请求或 Key 配置中的业务凭据，Operation 保存其密封引用和有效期。V1 每 Task 最多等待 4 个 Operation，排队默认 1 小时，业务凭据有效期上限 30 分钟；受理时按前序剩余预算、本次执行预算和余量保守检查凭据窗口，领取及工具调用前复验；无续期接口。
 - **FR-R08 能力**：Router 路径使用 Key 直接能力；发现与受理共用有效能力解析。双入口 Key 必须显式选择 Router 能力范围，旧客户端无选择参数时保留旧行为；Router-only Key 默认读取直接能力。每个 Operation 保存独立可审计快照。
 - **FR-R09 MCP 发现兼容**：保留概要列表与按 Server ID 详情两条路径及现有字段语义；列表与详情共用有效能力解析。
 - **FR-R10 追踪归属**：LLM 调用追踪与 MCP 审计的新旧归属互斥；纯 Router 调用无需构造 Conversation、Assignment 或 Turn 即可写入，Router 侧 `(operation_id, call_index)` 唯一，旧 `ON CONFLICT (turn_id, call_index)` 与旧查询继续有效。
 - **FR-R11 串行执行约束**：有效占用事实只来自 Operation，包括「已领取未开始」、运行中及终态待清理；同一 Task 最多一个占用。记录 worker 实例与排队截止供恢复使用；fence 只做并发控制，旧执行实例退出的可操作证明属于后续阶段门槛。
 
+Router Operation 在首次调用某个 MCP Server 时建立会话，同一轮对该 Server 的并发和后续工具调用共享会话。每次调用复验执行授权和当前连接凭据，凭据变化后关闭旧会话再建连。完成、失败、取消或超时均释放会话。后续 Operation 独立建连。
+
 ## 验收标准（按阶段）
+
+- **MCP 会话复用**：同轮对同一 Server 连续或并发调用只握手一次，调用仍分别审计。验证跨轮隔离、凭据轮换、授权拒绝和终止清理。
 
 - **第一阶段（本轮）**：六条核心接口与 MCP 发现的 Schema/OpenAPI/错误码静态一致；旧库升级后旧 `/runs`、Conversation、Integration、历史 Version、审计与 Usage 读取路径不变；数据库拒绝跨租户/跨 Task 引用、重复 Operation 序号与 History 序号；同一 Task 不能有多个有效执行占用；旧 LLM 唯一键与真实写入语句仍可用，新归属不混入旧归属。Router 业务运行时验收不在本轮。
 - **后续门槛**：共享执行内核的执行、取消传播、凭据保护、Usage 采集须由实际调用链证明同源；第二阶段先验证 worker 退出证据，第四阶段做双 worker 故障注入与清理验收。
@@ -50,7 +54,7 @@ API Key 列表提供搜索、状态筛选与创建。每行突出配置和执行
 
 API Key 配置支持一次添加多个 MCP 服务，以及按所选 Revision 的工具名称筛选、全选或取消筛选结果。添加服务时工具白名单为空，保存时只授权明确选中的工具，继续执行现有数量限制与敏感规则校验。
 
-MCP 管理的 Tools 页支持按当前 Revision 的顶层字符串参数筛选工具并批量添加映射。管理员可搜索、全选匹配工具或逐项调整，已有同一工具与参数的映射保留原凭据标识且不重复添加。选定工具只在发布时冻结到新 Revision；空规则仍需明确审核确认。
+MCP 管理的 Tools 页可逐工具展开当前 Revision 的输入参数和完整 JSON Schema。参数摘要列出 Schema 声明的顶层字段、显式类型、必填状态和描述，未声明顶层字段时仍可查看原始 Schema。该页也支持按当前 Revision 的顶层字符串参数筛选工具并批量添加映射。管理员可搜索、全选匹配工具或逐项调整，已有同一工具与参数的映射保留原凭据标识且不重复添加。选定工具只在发布时冻结到新 Revision；空规则仍需明确审核确认。
 
 Agent 管理 Chat Agent 定义、配置和发布。接入管理以 API Key 为默认页，并保留旧 Integration 的创建、凭据、分析配置、迁移和调试；旧 AaaS 配置从兼容入口访问。执行记录提供 Chat、旧 AaaS Run、Integration Run 和 Router 四类来源，各自显示原生状态和适用操作。用量统计按同一时间范围查询四类来源，分别展示完整用量、已知部分用量和上报覆盖率。旧页面链接及执行 API 继续可用。Router 仍使用现有 Task、Operation 和安全 History 读模型。
 

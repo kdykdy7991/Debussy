@@ -42,6 +42,11 @@ test("the Sandbox page is routable and filters live inventory by name, version o
 		<SandboxEnvironmentView data={environment} search="missing" onSearch={() => {}} />,
 	);
 	expect(empty).toContain("没有匹配的 Python 依赖");
+	expect(empty).toContain("独立网络命名空间");
+	const proxy = renderToStaticMarkup(
+		<SandboxEnvironmentView data={{ ...environment, network: "allowlisted_proxy" }} search="" onSearch={() => {}} />,
+	);
+	expect(proxy).toContain("白名单代理");
 });
 
 test("an unavailable environment shows an error without inventory", () => {
@@ -59,7 +64,7 @@ test("an unavailable environment shows an error without inventory", () => {
 	expect(html).not.toContain("共享运行根");
 });
 
-test("execution records link to the Router Operation and display structured outcomes", () => {
+test("execution records offer inline Bash details and display structured outcomes", () => {
 	const data: AdminSandboxStatistics = {
 		total: 5,
 		counts: { success: 2, command_failed: 1, start_failed: 0, timeout: 1, canceled: 1 },
@@ -87,10 +92,8 @@ test("execution records link to the Router Operation and display structured outc
 		],
 	};
 	const html = renderToStaticMarkup(<SandboxStatisticsView data={data} />);
-	const { keyId, taskId, operationId } = data.recent[0];
-	const detail = `/conversations/router/${keyId}/${taskId}/${operationId}`;
-	expect(html).toContain(`href="#${detail}"`);
-	expect(parseRoute(detail)).toMatchObject({ id: "router-executions", params: { keyId, taskId, operationId } });
+	expect(html).toContain('aria-expanded="false" aria-label="查看 Bash 详情 2026-11-19 09:02:03.000"');
+	expect(html).not.toContain('href="#/conversations/router/');
 	expect(html).toContain("40%");
 	expect(html).toContain("40.0%");
 	expect(html).toContain("超时 / 取消");

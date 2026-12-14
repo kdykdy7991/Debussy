@@ -12,6 +12,47 @@
 	margin: 0;
 }
 
+.toolInput {
+	margin: 10px 0;
+	font-size: 12px;
+}
+
+.toolInput summary {
+	width: fit-content;
+	cursor: pointer;
+	color: #34465f;
+	font-weight: 600;
+}
+
+.toolParameters {
+	margin: 10px 0;
+	color: #455467;
+	overflow-wrap: anywhere;
+}
+
+.toolParameters > div {
+	padding: 8px 0;
+	border-bottom: 1px solid #e7eaee;
+}
+
+.toolParameters dt span {
+	color: #5d687a;
+}
+
+.toolParameters dd {
+	margin: 4px 0 0;
+}
+
+.toolSchema {
+	margin: 10px 0 0;
+	padding: 10px;
+	border: 1px solid #e7eaee;
+	border-radius: 5px;
+	background: #f8fafc;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 @media (max-width: 560px) {
 	.detailMain:has(.toolsHeader) {
 		padding-inline: 12px;

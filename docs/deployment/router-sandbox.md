@@ -2,7 +2,7 @@
 
 ## 准备
 
-当前脚本支持 Ubuntu 24.04 Linux 上的 Python 3.12.3、Node v22.23.2 和 Pillow 10.2.0，并预装固定版本的 pandas 2.2.3、numpy 2.1.3、openpyxl 3.1.5、PyYAML 6.0.2、python-docx 1.1.2、matplotlib 3.9.4 及其间接依赖。准备机需要预装 Bash、coreutils、findutils、grep、sed、awk、Python、`python3-pil`、Node 与 bwrap，并允许 pip 联网下载。节点须允许 bwrap 建立用户、PID 和网络命名空间。
+当前脚本支持 Ubuntu 24.04 Linux 上的 Python 3.12.3、Node v22.23.2 和 Pillow 10.2.0，并预装固定版本的 pandas 2.2.3、numpy 2.1.3、openpyxl 3.1.5、PyYAML 6.0.2、python-docx 1.1.2、matplotlib 3.9.4 及其间接依赖。准备机需要预装 Bash、coreutils、findutils、grep、sed、awk、Python、`python3-pil`、`curl`、`ca-certificates`、Node 与 bwrap，并允许 pip 联网下载。节点须允许 bwrap 建立用户、PID 和网络命名空间。
 
 - Python 由 Ubuntu APT/dpkg 提供，来源是 `python3.12-minimal` 的 `/usr/bin/python3.12` 和 `/usr/lib/python3.12` 标准库。脚本将解释器复制到运行根的 `usr/bin/python3`，另建 `python` 链接。Task 执行的是挂载后的 `/usr/bin/python3`，其标准库和依赖与平台服务自身环境分开。
 - Pillow 由准备机上的 Ubuntu 软件包 `python3-pil` 提供（部署方可用 `apt-get install python3-pil=<固定的软件包版本>` 安装）。脚本从准备机的 `/usr/lib/python3/dist-packages` 复制 `PIL` 和版本元数据，保持 10.2.0 不升级。Sandbox 的 `PYTHONPATH` 指向同名路径。
@@ -22,6 +22,32 @@ export PI_SANDBOX_WORKSPACE_DIR="/absolute/private/router-workspaces"
 让 Pi Web 服务进程继承这两个环境变量并应用数据库迁移至 0037。运行根由部署方维护，服务用户可读，Task 统一只读挂载在 `/`。工作区根归服务用户所有且权限为 0700。先验证同一服务身份的 bwrap 能力，再在现有 Key 配置勾选「允许 Bash（Linux Sandbox）」。同一 Key 的 MCP 白名单独立，不能同时授权一个名叫 `bash` 的 MCP 工具。缺少可用隔离环境时，授权 Operation 会失败。
 
 更新 Python 依赖时，先在 `sandbox-requirements.txt` 固定六个核心依赖及其传递依赖版本，并按需更新脚本中的 Pillow、Python、Node 版本检查；Pillow 仍由 dpkg 提供，在 `python_distributions` 中保持不变。构建新的目录，脚本会在安装后校验实际版本与清单一致并生成 `runtime.json`；在隔离环境验证解释器和依赖导入后，切换服务的 `PI_SANDBOX_RUNTIME_DIR`。让旧服务和在用 bwrap 进程结束后再回收旧目录。同一 Task 工作区可随新运行根继续使用。运行期间各 Task 共享离线依赖，网络和公共依赖写入由现有 Sandbox 隔离。
+
+## 出站地址白名单
+
+应用迁移 0043 并升级 Router worker 后，打开「Sandbox 环境 → 运行环境 → 出站地址白名单」。每行输入一个 IPv4 地址后保存，下一次 Bash 调用读取新名单，无须重启。清空并保存会切换为离线模式。已启动的 Bash 继续使用启动时的名单。
+
+首次在控制台保存前，Pi Web 服务可通过 `PI_SANDBOX_EGRESS_ALLOWLIST` 提供初始值，各项以逗号分隔。以下为文档示例地址。
+
+```bash
+export PI_SANDBOX_EGRESS_ALLOWLIST="192.0.2.10,192.0.2.20"
+```
+
+启动环境配置格式无效时服务启动失败。代理允许连接白名单中 IPv4 地址的任意有效 TCP 端口。旧环境变量或存量配置中的 `IPv4:端口` 条目仍限制在原端口，直到显式替换。规则适用于当前租户所有获准使用 Sandbox Bash 的 Router Key。
+
+Bash 保留独立网络命名空间。启用后，沙箱为代理客户端设置 `http_proxy`、`https_proxy` 及对应大写变量。Python 标准库 `urllib.request` 可以直接使用这些设置。忽略代理的客户端仍无法直连。HTTPS 使用 CONNECT，由客户端继续校验目标 TLS 证书。代理按白名单校验连接目的地，CONNECT 隧道内的流量及 HTTP 路径由客户端和目标服务处理。
+
+名单非空且探测成功时，网络栏显示「白名单代理」。用授权 Key 通过 Bash 调用指定测试地址，再验证名单外地址被拒绝。
+
+### 下载文件
+
+新运行根提供 `curl` 和 `sandbox-fetch`。标准下载命令发出 HTTP/HTTPS GET，连接超时为 10 秒，传输和重试共用 60 秒预算，临时故障最多重试一次。命令在 HTTP 或网络错误时返回非零，只有完整收到 2xx 响应后才替换目标文件。
+
+```bash
+sandbox-fetch 'http://192.0.2.10/attachment' /workspace/attachment.docx
+```
+
+授权 Bash 的 Router 可继续调用现有 `read` 工具查看 Task 工作区里的图片。Harness 将图片作为原生内容交给模型。部署此接入时需要迁移 0044，已有沙箱运行根可以继续使用。
 
 ## 管理端
 

@@ -11,6 +11,8 @@
 
 ## 复用与落点
 
+- Router MCP 会话使用 Operation 的信号和资源清理机制。工具工厂按 Server 缓存正在建立或已建立的会话，保留每次调用的授权、平台凭据读取和审计。凭据变化时先关闭旧会话。工具错误不自动重放调用。
+
 - Key 身份与鉴权：复用 `aaas_api_keys`、`ak_` 前缀和现有 Key principal；不新建身份体系。
 - 契约：复用 Zod 请求校验 + 手写 OpenAPI 对象 + `scripts/check-aaas-contract.mjs` 哈希门禁；新增 `router-contracts.ts`、`router-api-documentation.ts`，不改写旧 `aaasOpenApi` 三条路径。
 - 存储：复用 `runMigrations` 的按文件名排序、单事务、advisory lock 和 `_migrations` 记账；新增 `0035_router_v1.sql`。

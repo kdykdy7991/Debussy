@@ -15,6 +15,7 @@ import type { PrincipalId, TenantId } from "../publishing/domain/ids.ts";
 import type { RuntimeSpec } from "../publishing/runtime-spec/schema.ts";
 import { createPiExecutionEntry, type PiExecutionContext, type PiExecutionOutcome } from "../runtime/pi-execution.ts";
 import type { ConversationRuntime } from "../runtime/conversation-runtime.ts";
+import { createEffectOwner } from "../runtime/effect-owner.ts";
 import type { McpCallAuditRecord } from "../runtime/execution-source.ts";
 import type { PiRuntimeAdapter } from "../runtime/pi-runtime-adapter.ts";
 import {
@@ -140,6 +141,7 @@ export function createRouterOperationExecutor(deps: {
 				? AbortSignal.any([request.signal, controller.signal])
 				: controller.signal;
 			const guard = deps.guard ?? new McpRunGuard();
+			const mcpEffects = createEffectOwner();
 			const releaseFatal = guard.onFatal(operationId, () => controller.abort());
 			let runtime: ConversationRuntime | undefined;
 			let sandbox: SandboxExecution | undefined;
@@ -200,7 +202,9 @@ export function createRouterOperationExecutor(deps: {
 					sessionId: operationId,
 					...(sandbox !== undefined ? { sandbox } : {}),
 					...(request.trustedIdentity !== undefined ? { trustedIdentity: request.trustedIdentity } : {}),
-					...(credentialSource !== undefined ? { credentialSource } : {}),
+					...(credentialSource !== undefined
+						? { credentialSource, mcpSessionLifetime: { signal, effects: mcpEffects } }
+						: {}),
 				};
 				if (request.contextProtocolVersion !== undefined && request.withHistoryAccess) {
 					if (await request.withHistoryAccess(signal, async () => true) !== true) {
@@ -323,6 +327,7 @@ export function createRouterOperationExecutor(deps: {
 				guard.clear(operationId);
 				controller.abort();
 				const cleanup = await Promise.allSettled([
+					mcpEffects.close(),
 					Promise.resolve().then(() => sandbox?.close()),
 					Promise.resolve().then(() => runtime?.close()),
 				]);

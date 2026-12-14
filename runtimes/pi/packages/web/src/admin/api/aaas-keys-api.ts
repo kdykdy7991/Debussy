@@ -36,6 +36,7 @@ export interface RouterKeySettings {
 	capabilityRevision: number;
 	capabilities: RouterCapabilities | null;
 	canRollback: boolean;
+	configuredToolCredentials?: string[];
 }
 
 export class AaasKeysApiError extends Error {

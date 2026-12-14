@@ -41,6 +41,8 @@ const COMPACT_RESOURCE_FILE_NAMES = new Set(["AGENTS.md", "AGENTS.MD", "CLAUDE.m
  * Override these to delegate file reading to remote systems (for example SSH).
  */
 export interface ReadOperations {
+	/** Resolve paths for a filesystem with its own working directory. */
+	resolvePath?: (path: string) => string;
 	/** Read file contents as a Buffer */
 	readFile: (absolutePath: string) => Promise<Buffer>;
 	/** Check if file is readable (throw if not) */
@@ -256,7 +258,7 @@ export function createReadToolDefinition(
 
 					(async () => {
 						try {
-							const absolutePath = await resolveReadPathAsync(path, cwd);
+							const absolutePath = ops.resolvePath?.(path) ?? await resolveReadPathAsync(path, cwd);
 							if (aborted) return;
 							// Server-enforced read boundary: when allowRoots is set, the
 							// model may only read within the materialised skill dirs.

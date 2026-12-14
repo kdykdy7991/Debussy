@@ -89,6 +89,8 @@ systemd-run --user --unit=pi-dev-stack --collect \
 
 若需要在受信任的局域网访问开发工作台，Vite 可读取本机忽略文件 `runtimes/pi/.env.web.lan-admin.local`。文件权限设为 `0600`，配置 `origin`（当前监听的 HTTP IPv4 地址及端口）、`password`（32 字节随机值的 64 位十六进制编码）和 `expiresAt`（Unix 毫秒，设为 `null` 时密码不过期）。默认允许全部私有 IPv4 网段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）及本机回环地址访问，无需按子网逐个配置；如需额外放行其他 IPv4 网段，可用 `allowedClientCidrs` 数组添加。网段校验基于 TCP 对端地址，且访问仍需登录。访问者打开根地址，在登录页使用用户名 `admin` 与文件里 `password` 的值，有效会话最长 15 分钟。删除文件可立即关闭该访问。HTTP 上的密码和会话应只用于受信任的局域网。
 
+开发服务监听局域网地址时，私有 IPv4 网段内可直接分享 `/api/aaas-docs/`。Router 文档页面、页面资源和公开 OpenAPI 可免登录读取。控制台仍按上面的方式登录，API 调用仍需相应凭据。
+
 ## 依赖更新
 
 - 按锁文件完整安装：`npm ci --ignore-scripts`

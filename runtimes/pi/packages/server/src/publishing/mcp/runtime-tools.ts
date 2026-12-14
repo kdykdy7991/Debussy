@@ -26,7 +26,12 @@ import {
 } from "./resource-guidance.ts";
 import { restoreMcpResourceReferences } from "./resource-history.ts";
 import type { McpSecretBox } from "./secret-box.ts";
-import { connectSecureMcpClient, type McpNetworkPolicy } from "./secure-client.ts";
+import {
+	connectSecureMcpClient,
+	type McpNetworkPolicy,
+	type SecureMcpClientOptions,
+	type SecureMcpClientSession,
+} from "./secure-client.ts";
 
 export interface McpRuntimeToolFactoryOptions {
 	readonly repositories: PublishingRepositories;
@@ -191,10 +196,21 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 		const boundary: McpTaskBoundary | undefined = buildBoundary(source);
 		const routerOwned = source?.owner.kind === "router_operation";
 		if (routerOwned && boundary === undefined) throw new Error("Router MCP 调用缺少执行保护");
+		const lifetime = routerOwned ? scope.mcpSessionLifetime : undefined;
 		const names = new Set<string>();
 		const definitions: ToolDefinition[] = [];
 		const bindings: McpResourceBinding[] = [];
 		for (const frozenServer of spec.capabilities.mcpServers) {
+			let connection: { credential: string | undefined; session: Promise<SecureMcpClientSession> } | undefined;
+			let rotationClose = Promise.resolve();
+			if (lifetime) {
+				lifetime.effects.register(async () => {
+					await rotationClose;
+					const session = await connection?.session.catch(() => undefined);
+					connection = undefined;
+					await session?.close();
+				});
+			}
 			const mcpServerId = fromPublicId("McpServerId", frozenServer.mcpServerId);
 			if (mcpServerId === null) throw new Error("RuntimeSpec contains an invalid MCP Server id");
 			for (const tool of frozenServer.tools) {
@@ -235,10 +251,13 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 					description: mcpToolDescription(binding, frozenTool.name, frozenTool.description),
 					parameters,
 					executionMode: "parallel",
-					execute: async (_toolCallId, params, signal) => {
+					execute: async (_toolCallId, params, toolSignal) => {
 						if (params === null || typeof params !== "object" || Array.isArray(params))
 							throw new Error("MCP Tool arguments must be an object");
 						const argumentsValue = params as Readonly<Record<string, unknown>>;
+						const signal = lifetime && toolSignal
+							? AbortSignal.any([lifetime.signal, toolSignal])
+							: lifetime?.signal ?? toolSignal;
 						const startedAt = Date.now();
 						let outcome: "success" | "error" | "cancelled" = "error";
 						let resultBytes = 0;
@@ -309,18 +328,23 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 								}
 							}
 							let session: Awaited<ReturnType<typeof connect>>;
+							let shared: typeof connection;
 							try {
 								if (routerOwned) signal?.throwIfAborted();
-								session = await connect({
+								const connectOptions: SecureMcpClientOptions = {
 									endpoint: frozenServer.endpoint,
 									bearerToken: frozenServer.authentication === "bearer" ? bearerToken : undefined,
 									apiKey: frozenServer.authentication === "api_key" ? bearerToken : undefined,
 									onToolsChanged: options.onToolsChanged,
 									networkPolicy: options.networkPolicy,
-									signal,
+									signal: lifetime?.signal ?? signal,
 									onAuthenticationFailure:
 										boundary !== undefined && frozenServer.authentication !== "none"
-											? () => boundary.authenticationFailed()
+											? () => {
+													if (!lifetime || (shared === connection && !lifetime.signal.aborted)) {
+														boundary.authenticationFailed();
+													}
+												}
 											: undefined,
 									onConnectionFailure:
 										boundary === undefined
@@ -348,7 +372,28 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 															details: error,
 														});
 													})(),
-								});
+								};
+								if (lifetime) {
+									if (!connection || connection.credential !== bearerToken) {
+										const previous = connection?.session;
+										const closedPrevious = rotationClose.then(async () => {
+											const existing = await previous?.catch(() => undefined);
+											await existing?.close();
+										});
+										rotationClose = closedPrevious;
+										connection = {
+											credential: bearerToken,
+											session: closedPrevious.then(() => {
+												lifetime.signal.throwIfAborted();
+												return connect(connectOptions);
+											}),
+										};
+									}
+									shared = connection;
+									session = await shared.session;
+								} else {
+									session = await connect(connectOptions);
+								}
 							} catch (error) {
 								// A connection-layer failure is not a Tool business error. Unless
 								// it is already a recognized fatal boundary hit (or the Run was
@@ -374,6 +419,7 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 									signal?.throwIfAborted();
 									await boundary?.checkFresh();
 									signal?.throwIfAborted();
+									if (shared && shared !== connection) throw new Error("MCP 连接凭据已变更");
 								}
 								if (frozenTool.resourceRead && session.readResource === undefined)
 									throw new Error("MCP resource reading is unavailable");
@@ -450,11 +496,11 @@ export function createMcpRuntimeToolFactory(options: McpRuntimeToolFactoryOption
 									});
 								throw callError;
 							} finally {
-								await session
-									.close()
-									.catch((closeError: unknown) =>
+								if (!shared) {
+									await session.close().catch((closeError: unknown) =>
 										boundary === undefined || !callFailed ? Promise.reject(closeError) : undefined,
 									);
+								}
 							}
 						} catch (error) {
 							if (

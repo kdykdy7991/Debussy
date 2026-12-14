@@ -107,7 +107,13 @@ export function createPiRuntimeAdapter(deps: {
 			if (sandbox && customTools.some((tool) => tool.name === sandbox.tool.name)) {
 				return { ok: false, reason: "INVALID_CAPABILITY_SNAPSHOT" };
 			}
-			const sessionTools = sandbox ? [...customTools, sandbox.tool] : customTools;
+			const sessionTools = sandbox
+				? [
+						...customTools,
+						sandbox.tool,
+						...(customTools.some((tool) => tool.name === sandbox.read.name) ? [] : [sandbox.read]),
+					]
+				: customTools;
 			// 物化冻结 Skill 到运行时目录，并把 systemPrompt/Skill 一并交给会话工厂，
 			// 让发布会话通过独立 ResourceLoader（skillsOverride）只看到本版本快照。
 			const skills =

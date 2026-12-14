@@ -50,6 +50,10 @@ export interface RouterOperationSealedCredentials {
 }
 
 /** The scope a Router credential is sealed under. */
+export function routerKeyToolCredentialScope(tenantId: string, keyId: string, serverId: string, revision: number): string {
+	return `router-key-tool:${tenantId}:${keyId}:${serverId}:${revision}`;
+}
+
 export function routerCredentialScope(
 	tenantId: TenantId,
 	operationId: string,

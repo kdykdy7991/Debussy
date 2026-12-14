@@ -10,6 +10,11 @@ export interface SandboxRuntimeInfo {
 	path: string;
 }
 
+export interface AdminSandboxEgressPolicy {
+	entries: string[];
+	revision: number;
+}
+
 export type AdminSandboxEnvironment = {
 	provider: "Bubblewrap";
 	bwrapVersion: string | null;
@@ -23,7 +28,7 @@ export type AdminSandboxEnvironment = {
 			runtimeReadOnly: true;
 			workspaceMount: "/workspace";
 			workspaceScope: "task";
-			network: "isolated";
+			network: "isolated" | "allowlisted_proxy";
 			executionPolicy: "per_bash_call";
 			dependencyMode: "offline_preinstalled";
 			runtimes: SandboxRuntimeInfo[];

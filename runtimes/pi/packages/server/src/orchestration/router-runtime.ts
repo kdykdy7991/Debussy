@@ -50,7 +50,7 @@ import { OrchestrationError } from "./contracts.ts";
 import { completeOperationHandoff, prepareOperationHandoff, readHandoffSources } from "./context-handoff.ts";
 import { assistantText, DEFAULT_CONTEXT_PROTOCOL_VERSION, HANDOFF_ONLY_VERSION, projectBusinessText } from "./context-folding/fold-protocol.ts";
 import { type HistoryRef, readCommittedHistory } from "./context-folding/history-ref.ts";
-import { jsonRecord, MAX_RESTORE_BYTES, RESTORE_HISTORY_TOOL } from "./context-folding/recovery-content.ts";
+import { jsonRecord, RESTORE_HISTORY_TOOL } from "./context-folding/recovery-content.ts";
 import { WorkCredentialBox } from "./credentials.ts";
 import { createRouterOperationExecutor, type RouterOperationOutcome } from "./router-operation-execution.ts";
 import {
@@ -58,20 +58,23 @@ import {
 	readTaskContextPlan, routerHistory, type TaskContextPlan,
 } from "./router-task-context.ts";
 import { SANDBOX_PROVIDER, type SandboxConfig } from "../runtime/sandbox.ts";
-import { routerCredentialScope, type RouterOperationSealedCredentials } from "./router-operation-credentials.ts";
+import { routerCredentialScope, routerKeyToolCredentialScope, type RouterOperationSealedCredentials } from "./router-operation-credentials.ts";
 import { parseRuntimeSpec, type RuntimeSpec } from "../publishing/runtime-spec/schema.ts";
 import type { PiRuntimeAdapter } from "../runtime/pi-runtime-adapter.ts";
 import type { PublishingRepositories } from "../publishing/repositories.ts";
 import { z, ZodError } from "zod";
 import { routerWorkerHasExited, routerWorkerIdentity } from "./router-worker-identity.ts";
+import { readSandboxEgressPolicy } from "./sandbox-egress-policy.ts";
 import { containsKnownSecret } from "./api-key-runs.ts";
+
+const ROUTER_MCP_RESULT_MAX_BYTES = 256 * 1024;
 
 const TASKS = `${ROUTER_PATHS[0]}`;
 const INPUTS_SUFFIX = "/inputs";
 const EVENTS_SUFFIX = "/events";
 const CANCEL_SUFFIX = "/cancel";
 const OPERATIONS = "/api/aaas/v1/operations";
-const EXECUTION_BUDGET_MS = 120_000;
+const EXECUTION_BUDGET_MS = 300_000;
 const LEASE_MS = 30_000;
 const CREDENTIAL_MARGIN_MS = 60_000;
 
@@ -234,12 +237,10 @@ async function specFromSnapshot(
 		contextPolicy: {
 			maxTurns: 100,
 			maxContextTokens: 256_000,
-			toolResultMaxBytes: MAX_RESTORE_BYTES,
 			logLevel: "standard",
 		},
 		runtimePolicy: {
 			profile: "chat-only",
-			turnTimeoutMs: EXECUTION_BUDGET_MS,
 			idleTtlMs: 1_200_000,
 			maxConcurrentTurnsPerConversation: 1,
 		},
@@ -285,9 +286,16 @@ export class RouterRuntime {
 		this.now = options.now ?? Date.now;
 		this.onError = options.onError ?? (() => undefined);
 		this.issueHistoryRefsForTests = options.issueHistoryRefsForTests;
+		const { sandboxConfig } = options;
 		this.executor = createRouterOperationExecutor({
 			adapter: options.adapter,
-			sandboxConfig: options.sandboxConfig,
+			sandboxConfig: sandboxConfig && {
+				...sandboxConfig,
+				resolveEgressAllowlist: async () => {
+					const policy = await readSandboxEgressPolicy(this.client, this.tenantId, sandboxConfig.egressAllowlist);
+					return new Set(policy.entries);
+				},
+			},
 			credentialBox: this.box,
 			recordAudit: async (record) => {
 				const current = this.active.get(record.routerOperationId ?? "");
@@ -468,7 +476,7 @@ export class RouterRuntime {
 			}
 			const hasCredentials =
 				secrets.length > 0 ||
-				snapshot.servers.some((server) => server.sensitiveBindings.length > 0);
+				snapshot.servers.some((server) => server.tools.some((tool) => tool.sensitiveBindings.length > 0));
 			const cap = now + policy.credential_max_ms;
 			const expiresAt = cap;
 			if (hasCredentials && !credentialWindowOk({ expiresAt, now, waitMs }))
@@ -672,7 +680,17 @@ export class RouterRuntime {
 		for (const server of snapshot.servers) {
 			const entry = supplied[server.serverId] ?? {};
 			const wantsTool = server.tools.some((tool) => tool.sensitiveBindings.length > 0);
-			if (wantsTool && !entry.tool_credential) throw failure(400, "MISSING_CREDENTIAL", "缺少工具凭据");
+			let credential = entry.tool_credential;
+			if (wantsTool && !credential) {
+				const [row] = await txRows(tx,
+					`select router_tool_credentials->$3::text->'sealed' as sealed from aaas_api_keys
+					 where tenant_id=$1 and id=$2 and router_tool_credentials->$3::text->>'revision'=$4`,
+					this.tenantId, snapshot.keyId, server.serverId, String(server.revision));
+				if (!row?.sealed) throw failure(400, "MISSING_CREDENTIAL", "缺少工具凭据");
+				credential = this.box.openValue(
+					routerKeyToolCredentialScope(this.tenantId, snapshot.keyId, server.serverId, server.revision), row.sealed,
+				);
+			}
 			if (!wantsTool && entry.tool_credential) throw failure(400, "INVALID_CREDENTIAL", "该 Server 不接受工具凭据");
 			const seal = async (
 				dimension: "connection" | "tool",
@@ -706,10 +724,10 @@ export class RouterRuntime {
 					expiresAt,
 				);
 			};
-			if (entry.tool_credential && wantsTool) {
+			if (credential && wantsTool) {
 				for (const tool of server.tools)
 					for (const credentialId of new Set(tool.sensitiveBindings.map((binding) => binding.credentialId)))
-						await seal("tool", tool.name, credentialId, entry.tool_credential);
+						await seal("tool", tool.name, credentialId, credential);
 			}
 		}
 		for (const id of Object.keys(supplied)) {
@@ -1122,8 +1140,8 @@ export class RouterRuntime {
 				limits: {
 					maxTurns: spec.contextPolicy.maxTurns,
 					maxContextTokens: spec.contextPolicy.maxContextTokens,
-					toolResultMaxBytes: spec.contextPolicy.toolResultMaxBytes,
-					turnTimeoutMs: spec.runtimePolicy.turnTimeoutMs,
+					toolResultMaxBytes: ROUTER_MCP_RESULT_MAX_BYTES,
+					turnTimeoutMs: EXECUTION_BUDGET_MS,
 					maxConcurrentTurnsPerConversation: spec.runtimePolicy.maxConcurrentTurnsPerConversation,
 				},
 				input: op.inputText,
@@ -1228,7 +1246,7 @@ export class RouterRuntime {
 		if (item.role !== "tool") return;
 		if (op.snapshot.contextProtocolVersion && item.toolName === RESTORE_HISTORY_TOOL) return;
 		const server = op.snapshot.servers.find((server) => server.tools.some((tool) => tool.name === item.toolName));
-		const local = item.toolName === "bash" && op.snapshot.localTools?.includes("bash");
+		const local = (item.toolName === "bash" || item.toolName === "read") && op.snapshot.localTools?.includes("bash");
 		if (!server && !local) return;
 		const common = {
 			...(server ? { server_id: server.serverId } : { provider: SANDBOX_PROVIDER }),

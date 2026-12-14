@@ -12,16 +12,22 @@ import { txRows } from "../persistence/postgres/repositories/tx.ts";
 import type { PublishingRepositories } from "../publishing/repositories.ts";
 import { inspectSandbox, type SandboxConfig } from "../runtime/sandbox.ts";
 import { OrchestrationError } from "./contracts.ts";
+import type { WorkCredentialBox } from "./credentials.ts";
 import { resolveEffectiveCapabilities, saveDirectCapabilities } from "./router-capability.ts";
 import { directCapabilitiesSchema, storedDirectCapabilitiesSchema } from "./router-capability-contracts.ts";
 import { operationViewSchema, taskViewSchema } from "./router-contracts.ts";
 import { operationOverview } from "./router-operation-overview.ts";
 import type { RouterRuntime } from "./router-runtime.ts";
 import { routerWorkerHasExited } from "./router-worker-identity.ts";
+import { readSandboxEgressPolicy, saveSandboxEgressPolicy } from "./sandbox-egress-policy.ts";
 
 const id = z.string().uuid();
 const revision = z.number().int().min(0).max(2_147_483_646);
-const saveRequest = z.object({ expected_revision: revision, capabilities: directCapabilitiesSchema }).strict();
+const saveRequest = z.object({
+	expected_revision: revision,
+	capabilities: directCapabilitiesSchema,
+	tool_credentials: z.record(z.string().regex(/^mcp_[0-9a-f-]{36}$/), z.string().min(4).max(4096).nullable()).optional(),
+}).strict();
 const scopeRequest = z.discriminatedUnion("action", [
 	z
 		.object({ action: z.literal("cutover"), expected_revision: revision, migration_confirmed: z.literal(true) })
@@ -44,7 +50,7 @@ const queryPage = z
 	.strict();
 const taskListPage = z.object({ after: id.optional() }).strict();
 const trajectoryPage = queryPage.extend({
-	kind: z.literal("model").optional(),
+	kind: z.enum(["model", "bash"]).optional(),
 	after: z
 		.string()
 		.regex(/^(model|mcp|bash):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
@@ -110,6 +116,7 @@ export function createRouterAdmin(options: {
 	repos: PublishingRepositories;
 	tenantId: string;
 	router: RouterRuntime;
+	credentialBox?: WorkCredentialBox;
 	sandboxConfig?: SandboxConfig;
 	listModels: () => Promise<readonly { provider: string; id: string }[]>;
 }) {
@@ -227,7 +234,7 @@ export function createRouterAdmin(options: {
 			);
 		const root = parts.length === 0;
 		if (root && method === "PUT") {
-			const { capabilities, expected_revision } = saveRequest.parse(body);
+			const { capabilities, expected_revision, tool_credentials } = saveRequest.parse(body);
 			if (
 				!(await options.listModels()).some(
 					(model) => model.provider === capabilities.model.provider && model.id === capabilities.model.model_id,
@@ -240,6 +247,8 @@ export function createRouterAdmin(options: {
 				tenantId,
 				keyId,
 				expectedRevision: expected_revision,
+				credentialBox: options.credentialBox,
+				toolCredentials: tool_credentials,
 				capabilities,
 				requestId,
 			});
@@ -300,7 +309,9 @@ export function createRouterAdmin(options: {
 		if (method !== "GET") throw notFound();
 		if (root) {
 			const [key] = await client.run(
-				"select router_capability_scope,direct_capabilities,direct_capability_revision,status from aaas_api_keys where tenant_id=$1 and id=$2",
+				`select router_capability_scope,direct_capabilities,direct_capability_revision,status,
+					array(select jsonb_object_keys(router_tool_credentials)) as configured_tool_credentials
+					from aaas_api_keys where tenant_id=$1 and id=$2`,
 				tenantId,
 				keyId,
 			);
@@ -310,6 +321,7 @@ export function createRouterAdmin(options: {
 				capabilityRevision: Number(key.direct_capability_revision),
 				capabilities:
 					key.direct_capabilities === null ? null : storedDirectCapabilitiesSchema.parse(key.direct_capabilities),
+				configuredToolCredentials: key.configured_tool_credentials,
 				canRollback:
 					key.status !== "revoked" &&
 					key.router_capability_scope === "router" &&
@@ -440,7 +452,7 @@ export function createRouterAdmin(options: {
 					from orchestration_llm_calls
 					cross join lateral (select case when response_payload#>'{usage,reported}' is distinct from 'false'::jsonb
 						then response_payload->'usage' end as usage) normalized
-					where tenant_id=$1 and router_operation_id=$2
+					where tenant_id=$1 and router_operation_id=$2 and $5::text is distinct from 'bash'
 					union all
 					select 'mcp:' || id::text, 'mcp', tool_name, null::integer,
 					       created_at, created_at - latency_ms * interval '1 millisecond', created_at,
@@ -448,7 +460,7 @@ export function createRouterAdmin(options: {
 					       case when error_code ~ '^[A-Z0-9_]{1,80}$' then error_code end,
 					       mcp_server_id,mcp_revision,null::float8,null::float8,null::float8,null::float8,null::float8,
 					       null::text,null::text
-					from mcp_call_audits where tenant_id=$1 and router_operation_id=$2 and not $5::boolean
+					from mcp_call_audits where tenant_id=$1 and router_operation_id=$2 and $5::text is null
 					union all
 					select 'bash:' || c.id::text, 'bash', 'bash', null::integer,
 					       c.created_at, c.created_at, r.created_at, null::float8,
@@ -459,9 +471,11 @@ export function createRouterAdmin(options: {
 					from router_task_events c
 					left join router_task_events r on r.tenant_id=c.tenant_id and r.operation_id=c.operation_id
 						and r.sequence>c.sequence and r.event_type='tool.result' and r.payload->>'provider'='linux-bwrap'
+						and r.payload->>'tool_name'='bash'
 						and r.payload->>'toolCallId'=c.payload->>'toolCallId'
 					where c.tenant_id=$1 and c.operation_id=$2 and c.event_type='tool.call'
-						and c.payload->>'provider'='linux-bwrap' and not $5::boolean
+						and c.payload->>'provider'='linux-bwrap' and c.payload->>'tool_name'='bash'
+						and $5::text is distinct from 'model'
 				)
 				select id,kind,name,call_index,started_at,ended_at,duration_ms,outcome,error_code,mcp_server_id,mcp_revision,
 				       input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,total_tokens,bash_command,bash_output
@@ -472,15 +486,15 @@ export function createRouterAdmin(options: {
 				operationId,
 				after ?? null,
 				limit + 1,
-				kind === "model",
+				kind ?? null,
 			);
 			const contextEvents =
-				after === undefined
+				after === undefined && kind !== "bash"
 					? await client.run(operationContextSql, tenantId, String(owned.task_id), operationId)
 					: undefined;
 			const inheritance = contextEvents?.find((event) => event.type === "context.inheritance");
 			const handoffEvents =
-				after === undefined
+				after === undefined && kind !== "bash"
 					? await client.run(
 							`select e.sequence::text,e.operation_id,o.operation_sequence,o.state as operation_state,e.created_at,
 				        ${HANDOFF_PROJECTION_SQL} as payload
@@ -595,7 +609,7 @@ export function createRouterAdmin(options: {
 			     when e.event_type in ('tool.call','tool.result') then e.payload->>'tool_name' end as summary,
 			case when e.event_type in ('assistant.message','tool.call','tool.result')
 			     then coalesce(o.state='completed' and e.sequence<=o.context_committed_sequence,false) end as context_committed,
-			case when e.event_type='tool.result' and e.payload->>'provider'='linux-bwrap'
+			case when e.event_type='tool.result' and e.payload->>'provider'='linux-bwrap' and e.payload->>'tool_name'='bash'
 			     then jsonb_build_object('provider',e.payload->>'provider','is_error',e.payload->'isError',
 			          'output',left(e.payload#>>'{content,0,text}',8192)) end as local_result
 			from router_task_events e join router_tasks t on t.tenant_id=e.tenant_id and t.id=e.task_id and t.key_id=$2
@@ -625,10 +639,18 @@ export function createRouterAdmin(options: {
 		};
 	}
 
+	const readEgressPolicy = () => readSandboxEgressPolicy(client, tenantId, options.sandboxConfig?.egressAllowlist);
 	return {
 		handle,
 		listExecutions,
-		sandboxEnvironment: () => inspectSandbox(options.sandboxConfig),
+		sandboxEnvironment: async () => {
+			const config = options.sandboxConfig;
+			if (!config) return inspectSandbox(config);
+			const { entries } = await readEgressPolicy();
+			return inspectSandbox({ ...config, egressAllowlist: new Set(entries) });
+		},
+		readEgressPolicy,
+		saveEgressPolicy: (body: unknown, requestId: string) => saveSandboxEgressPolicy(client, tenantId, body, requestId),
 		sandboxStatistics,
 	};
 }

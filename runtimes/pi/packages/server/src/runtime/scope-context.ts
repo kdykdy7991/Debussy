@@ -9,6 +9,7 @@
  */
 
 import type { ReasoningEffort } from "@earendil-works/pi-protocol";
+import type { EffectOwner } from "./effect-owner.ts";
 import type { McpExecutionSource } from "./execution-source.ts";
 import type { SandboxExecution } from "./sandbox.ts";
 import type {
@@ -60,6 +61,7 @@ export interface RuntimeScope {
 	 * 沿用各自既有的凭据来源与格式。
 	 */
 	readonly credentialSource?: McpExecutionSource;
+	readonly mcpSessionLifetime?: { readonly signal: AbortSignal; readonly effects: EffectOwner };
 	/** Correlation id for the client request that started the current Turn. */
 	readonly requestId?: RequestId;
 	/** 当前正在执行的 Turn；TASK-018 起由 executeTurn 填充。 */

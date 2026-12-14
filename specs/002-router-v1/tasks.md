@@ -3,6 +3,10 @@
 **Input**：[规格](./spec.md)、[实施设计](./implementation-design.md)、[方案](./plan.md)、[契约](./contracts.md)、Constitution、根 AGENTS.md、`runtimes/pi/AGENTS.md`。
 **状态**：五阶段实现与隔离环境定点验收已完成。生产切换单独验证并授权。
 
+## Router MCP 会话复用
+
+- [x] 在 Router Operation 内按 Server 复用 MCP 会话。隔离 PostgreSQL 和本地 MCP HTTP 验证同轮 9 次调用只握手一次、不同轮次独立握手。受控测试覆盖并发、凭据轮换、权限复验与取消清理。定点通过 74 项。扩大验证时，管理员 History 返回测试工具结果的断言在关闭复用后也失败。
+
 ## 第一阶段：契约与存储基础（本轮）
 
 - [x] R001 同步最终实施设计、Spec、Plan、Tasks 与正式契约，区分旧 AaaS、Router 目标与第一阶段的交付状态；明确五阶段顺序及两项后续验收门槛（`specs/002-router-v1/*`）

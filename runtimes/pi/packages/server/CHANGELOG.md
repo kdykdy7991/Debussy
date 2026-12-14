@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- Raised the Router Operation execution budget from 120 to 300 seconds, subject to the credential deadline.
+- Show the configured public API Base URL in the Router documentation quick start.
 - Corrected trusted-system origin matching for legacy JSON-string lists and normalized the admin response to an array.
 - Raised the MCP tool allowlist limit from 32 to 128 and aligned compiler and runtime decoding checks, allowing larger MCP catalogs to compile.
 - Hardened protocol adapters against contradictory lifecycle states, invalid identifiers and timestamps, sparse execution arrays, and additive `pi-ai` contract drift.

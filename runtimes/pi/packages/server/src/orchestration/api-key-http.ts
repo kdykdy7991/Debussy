@@ -79,6 +79,10 @@ export function createApiKeyHttp(options: {
 					data = await options.routerAdmin.listExecutions(new URL(request.url ?? "/", "http://localhost"));
 				} else if (pathname === `${ADMIN_BASE}/sandbox/environment` && request.method === "GET" && options.routerAdmin) {
 					data = await options.routerAdmin.sandboxEnvironment();
+				} else if (pathname === `${ADMIN_BASE}/sandbox/egress` && request.method === "GET" && options.routerAdmin) {
+					data = await options.routerAdmin.readEgressPolicy();
+				} else if (pathname === `${ADMIN_BASE}/sandbox/egress` && request.method === "PUT" && options.routerAdmin) {
+					data = await options.routerAdmin.saveEgressPolicy(body, requestId);
 				} else if (pathname === `${ADMIN_BASE}/sandbox/statistics` && request.method === "GET" && options.routerAdmin) {
 					data = await options.routerAdmin.sandboxStatistics(new URL(request.url ?? "/", "http://localhost"));
 				} else if (parts[1] === "router" && options.routerAdmin) {

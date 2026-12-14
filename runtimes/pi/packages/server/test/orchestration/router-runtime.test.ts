@@ -60,6 +60,7 @@ import {
 } from "../../src/orchestration/context-folding/fold-protocol.ts";
 import { type HistoryRef, readCommittedHistory } from "../../src/orchestration/context-folding/history-ref.ts";
 import { type OperationHandoff, readHandoffSources } from "../../src/orchestration/context-handoff.ts";
+import { WorkCredentialBox } from "../../src/orchestration/credentials.ts";
 import { protectTool } from "../../src/orchestration/protected-tool.ts";
 import { createRouterAdmin } from "../../src/orchestration/router-admin.ts";
 import { saveDirectCapabilities, verifyRouterCapabilitySnapshot } from "../../src/orchestration/router-capability.ts";
@@ -324,6 +325,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 	let mcpId: string;
 	let clockSkew = 0;
 	let expireDuringHandshake = false;
+	let wireInitializations = 0;
 	const wireCalls: { authorization: unknown; args: unknown }[] = [];
 	let sessions: ControlledSession[];
 	let baselineDir: string;
@@ -368,6 +370,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			}
 			let reply: Record<string, unknown>;
 			if (request.method === "initialize") {
+				wireInitializations++;
 				if (expireDuringHandshake) clockSkew = 1_800_001;
 				reply = {
 					result: {
@@ -392,7 +395,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 										{
 											type: "text",
 											text:
-												acceptanceData ??
+												acceptanceData ?? (query === "override" ? "x".repeat(255 * 1024) : undefined) ??
 												(typeof query === "string" && query.startsWith("restore:")
 													? query
 													: "mcp tool result"),
@@ -597,6 +600,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				tenantId,
 				repos,
 				router: runtime,
+				credentialBox: new WorkCredentialBox(masterKey),
 				sandboxConfig,
 				listModels: async () => ((REFOLD_V13_EVIDENCE || PERFORMANCE_EVIDENCE) && piBackend ? piBackend.listModels() : [MODEL]),
 			}),
@@ -809,6 +813,36 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			).toContainEqual({ name: "pillow", version: "10.2.0", location: "/usr/lib/python3/dist-packages" });
 			expect(readdirSync(join(baselineDir, "sandbox-workspaces"))).toEqual([]);
 		}
+	});
+
+	test("Sandbox egress allowlists are validated, persisted, audited and protected from stale edits", async () => {
+		const path = "/api/admin/v1/aaas/keys/sandbox/egress";
+		const initial = { entries: [], revision: 0 };
+		expect(await call(base, "GET", path, dualToken)).toMatchObject({ status: 401 });
+		expect(await call(base, "PUT", path, dualToken, { entries: [], expected_revision: 0 })).toMatchObject({ status: 401 });
+		expect(await call(base, "GET", path, ADMIN_TOKEN)).toMatchObject({ status: 200, body: { data: initial } });
+		expect(await call(base, "PUT", path, ADMIN_TOKEN, { entries: ["192.0.2.1:443"], expected_revision: 0 }))
+			.toMatchObject({ status: 400 });
+		await client.run("update tenants set sandbox_egress_allowlist='[\"192.0.2.1:443\"]'::jsonb where id=$1", tenantId);
+		expect(await call(base, "GET", path, ADMIN_TOKEN))
+			.toMatchObject({ status: 200, body: { data: { entries: ["192.0.2.1:443"], revision: 0 } } });
+		const entries = ["192.0.2.1"];
+		expect(await call(base, "PUT", path, ADMIN_TOKEN, { entries, expected_revision: 0 }))
+			.toMatchObject({ status: 200, body: { data: { entries, revision: 1 } } });
+		expect(await call(base, "PUT", path, ADMIN_TOKEN, { entries: [], expected_revision: 0 }))
+			.toMatchObject({ status: 409, body: { error: { code: "SANDBOX_EGRESS_REVISION_CONFLICT" } } });
+		expect(await call(base, "GET", path, ADMIN_TOKEN))
+			.toMatchObject({ status: 200, body: { data: { entries, revision: 1 } } });
+		if (SANDBOX_RUNTIME) {
+			expect(await call(base, "GET", "/api/admin/v1/aaas/keys/sandbox/environment", ADMIN_TOKEN))
+				.toMatchObject({ status: 200, body: { data: { available: true, network: "allowlisted_proxy" } } });
+		}
+		expect(await call(base, "PUT", path, ADMIN_TOKEN, { entries: [], expected_revision: 1 }))
+			.toMatchObject({ status: 200, body: { data: { entries: [], revision: 2 } } });
+		expect(await client.run(
+			"select metadata from audit_events where tenant_id=$1 and action='sandbox.egress.update' order by metadata->>'revision'",
+			tenantId,
+		)).toEqual([{ metadata: { revision: 1, entry_count: 1 } }, { metadata: { revision: 2, entry_count: 0 } }]);
 	});
 
 	test("six routes: native history, real MCP, failure Usage, idempotency and paginated events", async () => {
@@ -1203,13 +1237,15 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 		piBackend = await CodingAgentPiSessionBackend.create({ cwd, agentDir, services });
 
 		const key = await keys.create("router-pi-tool-allowlist");
-		await saveDirectCapabilities({
+		const settings = await saveDirectCapabilities({
 			client,
 			repos,
 			tenantId,
 			keyId: key.record.keyId,
 			expectedRevision: 0,
 			scope: "router",
+			credentialBox: new WorkCredentialBox(masterKey),
+			toolCredentials: { [mcpId]: "fixture-tool-value" },
 			capabilities: {
 				model: { provider: "faux", model_id: "faux-1", parameters: {} },
 				mcp_servers: [{ server_id: mcpId, revision: 1, authentication: "bearer", tool_allowlist: ["lookup"] }],
@@ -1218,7 +1254,15 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			},
 		});
 
+		expect(settings.configuredToolCredentials).toEqual([mcpId]);
+		const settingsPath = `/api/admin/v1/aaas/keys/${key.record.keyId}/router`;
+		const loaded = await call(base, "GET", settingsPath, ADMIN_TOKEN);
+		expect(loaded.status).toBe(200);
+		expect(loaded.body.data).toMatchObject({ configuredToolCredentials: [mcpId] });
+		expect(JSON.stringify(loaded.body)).not.toContain("fixture-tool-value");
+
 		const callsBefore = wireCalls.length;
+		const initializationsBefore = wireInitializations;
 		faux.setResponses([
 			fauxAssistantMessage(
 				[
@@ -1240,7 +1284,6 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			key.token,
 			{
 				prompt: "Use the configured tools",
-				credentials: { servers: { [mcpId]: { tool_credential: "fixture-tool-value" } } },
 			},
 			"pi-allowlist-with-mcp",
 		);
@@ -1313,6 +1356,41 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				args: { query: "authorized", authToken: "fixture-tool-value" },
 			},
 		]);
+
+		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("lookup", { query: "override" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("with override"),
+		]);
+		const overridden = await call(base, "POST", `/api/aaas/v1/tasks/${task_id}/inputs`, key.token, {
+			input: "Query with an explicit credential",
+			credentials: { servers: { [mcpId]: { tool_credential: "fixture-override-value" } } },
+		}, "pi-allowlist-override");
+		expect(overridden.status).toBe(202);
+		const overrideId = (overridden.body.data as { operation_id: string }).operation_id;
+		expect(await waitForOperation(overrideId)).toMatchObject({ state: "completed", result: "with override" });
+		expect(wireInitializations - initializationsBefore).toBe(2);
+		expect(wireCalls.at(-1)?.args).toEqual({ query: "override", authToken: "fixture-override-value" });
+		const [largeResult] = await client.run(
+			"select result_bytes, outcome from mcp_call_audits where router_operation_id=$1 and tool_name='lookup'",
+			overrideId,
+		);
+		expect(largeResult?.outcome).toBe("success");
+		expect(Number(largeResult?.result_bytes)).toBeGreaterThan(255 * 1024);
+		expect(Number(largeResult?.result_bytes)).toBeLessThanOrEqual(256 * 1024);
+
+		const cleared = await call(base, "PUT", settingsPath, ADMIN_TOKEN, {
+			expected_revision: settings.capabilityRevision,
+			capabilities: {
+				...(loaded.body.data as { capabilities: Record<string, unknown> }).capabilities,
+				model: { provider: MODEL.provider, model_id: MODEL.id, parameters: {} },
+			},
+			tool_credentials: { [mcpId]: null },
+		});
+		expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+		expect(cleared.body.data).toMatchObject({ configuredToolCredentials: [] });
+		const missing = await call(base, "POST", "/api/aaas/v1/tasks", key.token, { prompt: "Check credentials" }, "pi-cleared");
+		expect(missing.status).toBe(400);
+		expect(missing.body.error).toMatchObject({ code: "MISSING_CREDENTIAL" });
 	});
 
 	test("fixture ReFold reaches the Pi model request and leaves Session and Router History intact", async () => {
@@ -2637,6 +2715,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 		});
 		const beforeTools = wireCalls.length;
 		const beforeModel = faux.state.callCount;
+		const beforeInitializations = wireInitializations;
 		try {
 			await runtime.tick();
 			await vi.waitFor(() => expect(staged).toBe(true), { timeout: 8_000 });
@@ -2718,6 +2797,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 		expect(JSON.stringify(rangeEnd.payload)).toContain("internal final control");
 		expect(faux.state.callCount - beforeModel).toBe(2);
 		expect(wireCalls.length - beforeTools).toBe(9);
+	expect(wireInitializations - beforeInitializations).toBe(1);
 		const visible = await call(base, "GET", `/api/aaas/v1/tasks/${initial.taskId}/events?limit=200`, token);
 		const publicEvents = taskEventsResponseSchema.parse(visible.body.data).events.map((entry) => entry.type);
 		expect(publicEvents).not.toContain("operation.handoff");
@@ -3417,7 +3497,8 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 		});
 
 		for (const [name, skew, state, error] of [
-			["deadline", 121_000, "failed", "EXECUTION_TIMEOUT"],
+			["past-previous-deadline", 121_000, "completed", null],
+			["deadline", 301_000, "failed", "EXECUTION_TIMEOUT"],
 			["lease", 31_000, "completed", null],
 		] as const) {
 			const late = await submit(name);
@@ -3688,17 +3769,22 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			expect(pending.status).toBe(201);
 			const { task_id, operation_id } = pending.body.data as { task_id: string; operation_id: string };
 			await saveGrant(1, []);
+			const command = `DEMO_TOKEN='fixture-bash-secret'; printf 77 > result.txt; cat result.txt; python3 -c 'from PIL import Image; Image.new("RGB", (32, 32)).save("fixture.png")'`;
 			faux.setResponses([
 				fauxAssistantMessage(
-					[
-						fauxToolCall("read", { path: "tool-allowlist.txt" }),
-						fauxToolCall("bash", {
-							command: "DEMO_TOKEN='fixture-bash-secret'; printf 77 > result.txt; cat result.txt",
-						}),
-					],
+					fauxToolCall("bash", { command }),
 					{ stopReason: "toolUse" },
 				),
-				fauxAssistantMessage("77"),
+				fauxAssistantMessage(fauxToolCall("read", { path: "/workspace/fixture.png" }), { stopReason: "toolUse" }),
+				(context) => {
+					expect(context.messages.at(-1)).toMatchObject({
+						role: "toolResult",
+						toolName: "read",
+						isError: false,
+						content: expect.arrayContaining([{ type: "image", mimeType: "image/png", data: expect.any(String) }]),
+					});
+					return fauxAssistantMessage("77");
+				},
 			]);
 			expect(await waitForOperation(operation_id)).toMatchObject({ state: "completed", result: "77" });
 			const [trace] = await client.run(
@@ -3707,6 +3793,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			);
 			expect((trace.request_payload as Context).tools?.map((tool) => tool.name)).toEqual([
 				"bash",
+				"read",
 				"restore_history",
 			]);
 			const historyPath = `/api/admin/v1/aaas/keys/${key.record.keyId}/router/tasks/${task_id}/history`;
@@ -3732,7 +3819,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 					name: "bash",
 					outcome: "success",
 					bash: {
-						command: "DEMO_TOKEN=[REDACTED]; printf 77 > result.txt; cat result.txt",
+						command: command.replace("'fixture-bash-secret'", "[REDACTED]"),
 						output: "77",
 					},
 				},
@@ -3743,9 +3830,10 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 				`${trajectoryPath}?after=${encodeURIComponent(local[0].id)}`,
 				ADMIN_TOKEN,
 			);
-			expect(afterBash).toMatchObject({ status: 200, body: { data: { entries: [{ kind: "model" }] } } });
+			expect(afterBash).toMatchObject({ status: 200, body: { data: { entries: [{ kind: "model" }, { kind: "model" }] } } });
 			const modelsOnly = await call(base, "GET", `${trajectoryPath}?kind=model`, ADMIN_TOKEN);
 			expect((modelsOnly.body.data as { entries: { kind: string }[] }).entries.map(({ kind }) => kind)).toEqual([
+				"model",
 				"model",
 				"model",
 			]);
@@ -4038,16 +4126,22 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 			expect(JSON.stringify(stats)).not.toContain("lingering-child");
 			expect(JSON.stringify(stats)).not.toContain("fixture-private-output");
 			expect(JSON.stringify(stats)).not.toContain(a.workspace);
-			const nodeTrajectory = await call(
-				base,
-				"GET",
-				`/api/admin/v1/aaas/keys/${key.record.keyId}/router/operations/${b.operation_id}/trajectory`,
-				ADMIN_TOKEN,
-			);
-			const { entries } = nodeTrajectory.body.data as {
-				entries: { kind: string; outcome: string; bash?: { output: string } }[];
+			const trajectory = `/api/admin/v1/aaas/keys/${key.record.keyId}/router/operations/${b.operation_id}/trajectory`;
+			const readBashPage = async (query: string) => {
+				const response = await call(base, "GET", `${trajectory}?kind=bash&${query}`, ADMIN_TOKEN);
+				expect(response.status).toBe(200);
+				return response.body.data as {
+					entries: { kind: string; outcome: string; bash?: { output: string } }[];
+					next_cursor: string | null;
+				};
 			};
-			const bashEntries = entries.filter(({ kind }) => kind === "bash");
+			const first = await readBashPage("limit=1");
+			expect(first.entries).toHaveLength(1);
+			expect(first.next_cursor).toMatch(/^bash:/);
+			const second = await readBashPage(`after=${encodeURIComponent(first.next_cursor!)}`);
+			expect(second.next_cursor).toBeNull();
+			const bashEntries = [...first.entries, ...second.entries];
+			expect(bashEntries.map(({ kind }) => kind)).toEqual(["bash", "bash", "bash"]);
 			expect(bashEntries.map(({ outcome }) => outcome)).toEqual(["success", "error", "error"]);
 			expect(bashEntries[1].bash?.output).toContain("Authorization: Bearer [REDACTED]");
 			expect(JSON.stringify(bashEntries)).not.toContain("fixture-bash-output-secret");
@@ -5573,7 +5667,7 @@ describe.skipIf(!pgUp)("Router V1 phase four", () => {
 									})
 								).status,
 							).toBe(200);
-						} else clockSkew = 121_000;
+						} else clockSkew = 301_000;
 					}
 					const terminal = await waitForOperation(id, 145_000).finally(() => {
 						clockSkew = 0;

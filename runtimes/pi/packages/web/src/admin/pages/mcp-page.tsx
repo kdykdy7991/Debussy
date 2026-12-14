@@ -1,4 +1,4 @@
-import type { McpServerDetail, McpServerSummary, McpStreamableHttpConfig } from "@earendil-works/pi-protocol";
+import type { McpServerDetail, McpServerSummary, McpStreamableHttpConfig, McpToolRef } from "@earendil-works/pi-protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { McpApi, McpApiError } from "../api/mcp-api.ts";
 import { useAdminAuth } from "../auth/admin-auth-context.tsx";
@@ -644,12 +644,53 @@ function Tools({ detail }: { readonly detail: McpServerDetail }): React.ReactEle
 						<article key={tool.id}>
 							<strong>{tool.name}</strong>
 							<p>{tool.description ?? "暂无描述"}</p>
+							<McpToolInputDetails tool={tool} />
 							<small>Schema Hash: {tool.inputSchemaHash}</small>
 						</article>
 					))}
 				</div>
 			)}
 		</>
+	);
+}
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function McpToolInputDetails({ tool }: { readonly tool: McpToolRef }): React.ReactElement {
+	const schema = tool.inputSchema;
+	const parameters = isSchemaObject(schema.properties) ? Object.entries(schema.properties) : [];
+	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+
+	return (
+		<details className={styles.toolInput}>
+			<summary aria-label={`${tool.name} 的输入参数与 Schema`}>输入参数与 Schema</summary>
+			{parameters.length > 0 ? (
+				<dl className={styles.toolParameters}>
+					{parameters.map(([name, field]) => {
+						const type = isSchemaObject(field) ? field.type : undefined;
+						const types = Array.isArray(type) ? type.filter((value) => typeof value === "string") : [];
+						const description =
+							isSchemaObject(field) && typeof field.description === "string" ? field.description : "";
+						return (
+							<div key={name}>
+								<dt>
+									<code>{name}</code> <span>{required.has(name) ? "必填" : "可选"}</span>
+								</dt>
+								<dd>{(typeof type === "string" ? type : types.join(" | ")) || "见 Schema"}</dd>
+								{description && <dd>{description}</dd>}
+							</div>
+						);
+					})}
+				</dl>
+			) : (
+				<div className={styles.toolParameters}>Schema 未声明顶层参数</div>
+			)}
+			<pre className={styles.toolSchema} aria-label="输入 JSON Schema">
+				<code>{JSON.stringify(schema, null, 2)}</code>
+			</pre>
+		</details>
 	);
 }
 

@@ -370,6 +370,28 @@ export const aaasApiKeyOpenApi = {
 				responses: { "200": { description: "可用状态、实际运行时与 Python 依赖，或探测错误" }, ...errors },
 			},
 		},
+		"/api/admin/v1/aaas/keys/sandbox/egress": {
+			get: {
+				security: [{ AdminBearer: [] }],
+				operationId: "getAdminSandboxEgress",
+				summary: "读取当前租户的 Bash 出站地址白名单",
+				responses: { "200": { description: "白名单 entries 和当前 revision" }, ...errors },
+			},
+			put: {
+				security: [{ AdminBearer: [] }],
+				operationId: "putAdminSandboxEgress",
+				summary: "保存当前租户的 Bash 出站地址白名单",
+				requestBody: { required: true, content: { "application/json": { schema: {
+					type: "object", additionalProperties: false, required: ["entries", "expected_revision"],
+					properties: {
+						entries: { type: "array", maxItems: 128, items: { type: "string", format: "ipv4", maxLength: 15 }, description: "IPv4 地址。空数组切换为离线模式。" },
+						expected_revision: { type: "integer", minimum: 0, maximum: 2147483646 },
+					},
+				} } } },
+				responses: { "200": { description: "保存后的白名单 entries 和 revision" }, ...errors,
+					"409": { description: "白名单已被其他管理员更新" } },
+			},
+		},
 		"/api/admin/v1/aaas/keys/sandbox/statistics": {
 			get: {
 				security: [{ AdminBearer: [] }],

@@ -2,8 +2,16 @@
 
 沿用 Router JSONB 直接能力、快照摘要、Operation 调度及清理占用。可选字段省略时保持旧快照摘要兼容。禁止同时授权同名本地与 MCP 工具。
 
-Router 将冻结的 Bash 授权传给共享 Sandbox。Pi 通过原生 Bash 定义及 BashOperations 使用 bwrap，保留原工具 Schema、输出处理和工具执行校验。运行时只挂载专用只读根、Task 工作区和私有临时目录。Bash 担任 PID 命名空间 PID 1，使用既有取消信号和绝对执行截止。
+Router 将冻结的 Bash 授权传给共享 Sandbox。Pi 通过原生 Bash 定义及 BashOperations 使用 bwrap，保留原工具 Schema、输出处理和工具执行校验。运行时挂载专用只读根、Task 工作区和私有临时目录。离线模式下 Bash 担任 PID 命名空间 PID 1，白名单模式下由代理转发进程启动 Bash。两种模式都使用既有取消信号和绝对执行截止。
 
 授权管理沿用 Key 配置，运行状态和限长结果沿用 Operation 轨迹。固定目录通过一次性部署脚本从已安装解释器及依赖准备，Tasks 按需创建工作区。
 
 迁移 0036 在原有工具历史约束中加入带 Provider 的内部 Bash 记录，并继续接受既有 MCP 记录。
+
+Router 将现有 Harness `read` 绑定到当前 Task Sandbox，复用图片识别与缩放。读取进程使用既有 bwrap 和独立的大小上限，按文件描述符逐层打开工作区路径。迁移 0044 允许本地 `read` 写入内部工具历史，Bash 执行统计和 Bash 轨迹继续只统计 Bash。
+
+## 出站白名单
+
+服务启动时校验部署方配置的 IPv4，兼容旧版精确到端口的条目。启用后，每次 Bash 启动独立的 HTTP 代理。沙箱内的回环监听通过只读挂载的 Unix socket 转发请求，宿主端代理对普通 HTTP 和 CONNECT 验证实际连接目标，再打开连接。IPv4 条目允许该地址上的所有有效 TCP 端口，旧条目按原地址和端口匹配。继续创建独立网络命名空间，未配置时沿用现有启动路径。代理和出站连接随本次 Bash 执行清理。
+
+管理端使用现有 Admin Bearer 鉴权。PostgreSQL 按租户保存名单和修订号，更新及审计在同一事务完成。DB 值为 NULL 时读取启动环境的迁移默认值。执行进程在每次 Bash 启动前读取当前租户的持久化策略，读取失败则停止本次执行。

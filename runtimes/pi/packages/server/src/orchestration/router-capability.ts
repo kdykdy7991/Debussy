@@ -8,6 +8,8 @@ import { parseRuntimeSpec } from "../publishing/runtime-spec/schema.ts";
 import type { PostgresClient } from "../persistence/postgres/client.ts";
 import { txRows } from "../persistence/postgres/repositories/tx.ts";
 import type { ApiKeyPrincipal } from "./api-key-contracts.ts";
+import type { WorkCredentialBox } from "./credentials.ts";
+import { routerKeyToolCredentialScope } from "./router-operation-credentials.ts";
 import { OrchestrationError } from "./contracts.ts";
 import { modelToolSchema } from "./protected-tool.ts";
 import type {
@@ -185,7 +187,9 @@ export async function saveDirectCapabilities(options: {
 	readonly scope?: RouterCapabilityScope;
 	readonly capabilities: unknown;
 	readonly requestId?: string;
-}): Promise<{ readonly capabilityRevision: number; readonly scope: "router" | "dual" }> {
+	readonly credentialBox?: WorkCredentialBox;
+	readonly toolCredentials?: Readonly<Record<string, string | null>>;
+}): Promise<{ readonly capabilityRevision: number; readonly scope: "router" | "dual"; readonly configuredToolCredentials: string[] }> {
 	const { client, repos, tenantId, keyId, expectedRevision } = options;
 	const requestedScope = options.scope;
 	if (requestedScope === "legacy")
@@ -203,6 +207,11 @@ export async function saveDirectCapabilities(options: {
 			throw new OrchestrationError(409, "CAPABILITY_REVISION_CONFLICT", "能力修订已更新，请重新加载");
 		const scope = requestedScope ?? (key.router_capability_scope === "router" ? "router" : "dual");
 		const seenServers = new Set<string>();
+		const [stored] = await txRows(tx,
+			"select router_tool_credentials from aaas_api_keys where tenant_id=$1 and id=$2", tenantId, keyId);
+		const existing = stored.router_tool_credentials as Record<string, { revision: number; sealed: unknown }>;
+		const edits = options.toolCredentials ?? {};
+		const nextCredentials: typeof existing = {};
 		for (const server of capabilities.mcp_servers) {
 			if (seenServers.has(server.server_id))
 				throw new OrchestrationError(422, "INVALID_CAPABILITY", "MCP Server 重复");
@@ -221,6 +230,20 @@ export async function saveDirectCapabilities(options: {
 					`MCP「${record.name}」v${revision.revision} 尚未审核敏感参数规则。请在 MCP 管理发布规则，再选择新修订；仅使用模型时可移除此服务。`,
 				);
 			validateSensitiveBindings(server.server_id, tools, revision.sensitiveBindings);
+			const eligible = tools.some((tool) => allowed.has(tool.name) && (tool.sensitiveBindings?.length ?? 0) > 0);
+			const replacement = edits[server.server_id];
+			if (typeof replacement === "string") {
+				if (!eligible || !options.credentialBox)
+					throw new OrchestrationError(422, "INVALID_CREDENTIAL", "该 Server 无法配置托管工具凭据");
+				nextCredentials[server.server_id] = {
+					revision: server.revision,
+					sealed: options.credentialBox.sealValue(
+						routerKeyToolCredentialScope(tenantId, keyId, server.server_id, server.revision), replacement,
+					),
+				};
+			} else if (replacement === undefined && eligible && existing[server.server_id]?.revision === server.revision) {
+				nextCredentials[server.server_id] = existing[server.server_id];
+			}
 			for (const tool of tools.filter((entry) => allowed.has(entry.name))) {
 				if (tool.sensitiveBindings == null)
 					throw capabilityError(
@@ -230,13 +253,15 @@ export async function saveDirectCapabilities(options: {
 				validateSensitiveBindings(server.server_id, tools, tool.sensitiveBindings);
 			}
 		}
+		if (Object.keys(edits).some((serverId) => !seenServers.has(serverId)))
+			throw new OrchestrationError(422, "INVALID_CREDENTIAL", "凭据包含未授权 Server");
 		for (const skill of capabilities.skills) {
 			const revision = await repos.skills.getRevision({ tenantId: tenantId as TenantId }, internalSkillId(skill.skill_id), skill.revision, tx);
 			if (!revision || revision.sourceHash !== skill.artifact_hash) throw unavailable();
 		}
 		const update = await txRows(tx,
 			`update aaas_api_keys set router_capability_scope=$3,direct_capabilities=$4::jsonb,
-				direct_capability_revision=$5,router_capability_updated_at=now(),updated_at=now()
+				direct_capability_revision=$5,router_tool_credentials=$7::jsonb,router_capability_updated_at=now(),updated_at=now()
 			 where tenant_id=$1 and id=$2 and direct_capability_revision=$6 returning id`,
 			tenantId,
 			keyId,
@@ -244,6 +269,7 @@ export async function saveDirectCapabilities(options: {
 			capabilities as unknown as Record<string, unknown>,
 			expectedRevision + 1,
 			expectedRevision,
+			nextCredentials,
 		);
 		if (update.length !== 1) throw new OrchestrationError(409, "CAPABILITY_REVISION_CONFLICT", "能力修订已被其他更新占用");
 		await txRows(tx,
@@ -257,7 +283,7 @@ export async function saveDirectCapabilities(options: {
 			options.requestId ?? newRequestId(),
 			{ capability_revision: expectedRevision + 1, capability_scope: scope },
 		);
-		return { capabilityRevision: expectedRevision + 1, scope };
+		return { capabilityRevision: expectedRevision + 1, scope, configuredToolCredentials: Object.keys(nextCredentials) };
 	});
 }
 

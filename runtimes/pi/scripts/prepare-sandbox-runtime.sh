@@ -4,6 +4,7 @@ set -euo pipefail
 runtime=${1:?Usage: bash prepare-sandbox-runtime.sh ABSOLUTE_NEW_DIR ABSOLUTE_NODE_BINARY}
 node=${2:?Provide the preinstalled Node.js binary}
 [[ "$runtime" = /* && "$node" = /* ]]
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 python=/usr/bin/python3.12
 [[ "$("$node" --version)" = v22.23.2 ]]
 [[ "$("$python" --version)" = 'Python 3.12.3' ]]
@@ -11,11 +12,13 @@ python=/usr/bin/python3.12
 
 umask 022
 mkdir -- "$runtime"
-mkdir -p -- "$runtime"/{usr/bin,usr/lib/python3/dist-packages,dev,proc,workspace,tmp}
-bin=(bash cat chmod cp cut date find grep head ls mkdir mv rm sed sleep sort stat tail touch tr wc)
+mkdir -p -- "$runtime"/{usr/bin,usr/lib/python3/dist-packages,etc/ssl/certs,dev,proc,workspace,tmp}
+bin=(bash cat chmod cp curl cut date find grep head ls mkdir mktemp mv rm sed sleep sort stat tail timeout touch tr wc)
 for name in "${bin[@]}"; do
   install -m 0755 "/usr/bin/$name" "$runtime/usr/bin/$name"
 done
+install -m 0755 "$script_dir/sandbox-fetch.sh" "$runtime/usr/bin/sandbox-fetch"
+install -m 0644 /etc/ssl/certs/ca-certificates.crt "$runtime/etc/ssl/certs/ca-certificates.crt"
 install -m 0755 "$node" "$runtime/usr/bin/node"
 install -m 0755 "$python" "$runtime/usr/bin/python3"
 ln -s python3 "$runtime/usr/bin/python"
@@ -27,7 +30,6 @@ done
 
 # Install the pinned data/analysis dependencies into the same shared dist-packages
 # that bwrap exposes through PYTHONPATH. Pillow stays at the dpkg-provided 10.2.0.
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 requirements="$script_dir/sandbox-requirements.txt"
 python_packages="$runtime/usr/lib/python3/dist-packages"
 pip_index=${PI_SANDBOX_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
@@ -54,7 +56,7 @@ find "$runtime/usr" -type f \( -perm /111 -o -name '*.so*' \) -print0 |
 {
   "$node" --version
   "$python" --version
-  dpkg-query -W bash coreutils python3.12-minimal python3.12 libpython3.12-stdlib python3-pil bubblewrap
+  dpkg-query -W bash coreutils curl ca-certificates python3.12-minimal python3.12 libpython3.12-stdlib python3-pil bubblewrap
   printf 'node sha256\t%s\n' "$(sha256sum "$runtime/usr/bin/node" | cut -d ' ' -f 1)"
   printf 'python distribution entry\t%s\n' "${python_distributions[@]}"
   printf 'requirements sha256\t%s\n' "$(sha256sum "$requirements" | cut -d ' ' -f 1)"

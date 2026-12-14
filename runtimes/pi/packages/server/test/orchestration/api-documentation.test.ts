@@ -15,6 +15,7 @@ import {
 	taskEventsResponseSchema,
 	taskViewSchema,
 } from "../../src/orchestration/router-contracts.ts";
+import { routerDeveloperPage } from "../../src/orchestration/router-developer-page.ts";
 import type { OrchestrationService } from "../../src/orchestration/service.ts";
 
 describe("Agent task API documentation", () => {
@@ -87,6 +88,20 @@ describe("Agent task API documentation", () => {
 		expect((await fetch(`${base}/api/aaas-docs/router.js`)).status).toBe(200);
 		expect((await fetch(`${base}/api/aaas-docs/router.css`)).status).toBe(200);
 		expect((await fetch(`${base}/api/aaas-docs/package.json`)).status).toBe(404);
+	});
+
+	test("shows the configured API origin and a complete URL in the quick start", () => {
+		vi.stubEnv("PI_WEB_PUBLIC_HOST", "10.1.2.3");
+		vi.stubEnv("PI_WEB_SERVER_PORT", "8768");
+		try {
+			const page = routerDeveloperPage("/api/aaas-docs");
+			expect(page).toContain("BASE_URL=&quot;http://10.1.2.3:8768&quot;");
+			expect(page).toContain("POST http://10.1.2.3:8768/api/aaas/v1/tasks");
+			vi.stubEnv("PI_WEB_PUBLIC_HOST", undefined);
+			expect(routerDeveloperPage("/api/aaas-docs")).toContain("请向平台管理员获取当前环境的服务地址");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	test("public OpenAPI publishes the six Router operations and MCP discovery", async () => {
@@ -177,6 +192,7 @@ describe("Agent task API documentation", () => {
 			"/api/admin/v1/aaas/keys/legacy-configuration-status",
 			"/api/admin/v1/aaas/keys/router-executions",
 			"/api/admin/v1/aaas/keys/sandbox/environment",
+			"/api/admin/v1/aaas/keys/sandbox/egress",
 			"/api/admin/v1/aaas/keys/sandbox/statistics",
 			"/api/admin/v1/aaas/keys/{key_id}/router/tasks",
 			"/api/admin/v1/aaas/keys/{key_id}/router/tasks/{task_id}",
@@ -214,6 +230,11 @@ describe("Agent task API documentation", () => {
 		expect(aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/sandbox/environment"].get.security).toEqual([
 			{ AdminBearer: [] },
 		]);
+		const sandboxEgress = aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/sandbox/egress"];
+		expect(sandboxEgress.get.security).toEqual([{ AdminBearer: [] }]);
+		expect(sandboxEgress.put.security).toEqual([{ AdminBearer: [] }]);
+		expect(sandboxEgress.put.requestBody.content["application/json"].schema.properties.entries.items)
+			.toMatchObject({ format: "ipv4", maxLength: 15 });
 		expect(aaasApiKeyOpenApi.paths["/api/admin/v1/aaas/keys/sandbox/statistics"].get.security).toEqual([
 			{ AdminBearer: [] },
 		]);

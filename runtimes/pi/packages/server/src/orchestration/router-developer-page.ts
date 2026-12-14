@@ -149,7 +149,7 @@ function curl(method: string, path: string, body?: unknown): string {
 const executionErrors = [
 	["QUEUE_TIMEOUT", "等待超时。减轻队列积压，再提交新的输入。"],
 	["CREDENTIAL_EXPIRED", "执行期间的平台凭据窗口已过。等前序结束，再为新输入提供有效业务凭据。"],
-	["EXECUTION_TIMEOUT", "执行超时。常规执行预算最多 120 秒，凭据窗口可更早结束。缩小本轮目标，检查上游工具耗时。"],
+	["EXECUTION_TIMEOUT", "执行超时。常规执行预算最多 300 秒，凭据窗口可更早结束。缩小本轮目标，检查上游工具耗时。"],
 	["CONTEXT_BUDGET_EXCEEDED", "输入上下文超过本轮预算。减少输入或必要历史后提交。"],
 	["SANDBOX_UNAVAILABLE", "本轮需要的本地工具执行环境不可用，请联系平台方。"],
 	["SANDBOX_START_FAILED", "本地工具执行环境启动失败，请联系平台方。"],
@@ -165,16 +165,22 @@ const executionErrors = [
 ];
 
 function quickStart(): string {
+	const host = process.env.PI_WEB_PUBLIC_HOST;
+	const port = process.env.PI_WEB_SERVER_PORT;
+	const configuredBaseUrl = host && port && /^[a-z\d.-]+$/i.test(host) && /^\d+$/.test(port) &&
+		URL.canParse(`http://${host}:${port}`) ? `http://${host}:${port}` : undefined;
+	const apiBaseUrl = configuredBaseUrl ?? "https://agent.example.com";
 	const create = curl("POST", taskPath, createExamples.model.value);
 	const operation = curl("GET", "/api/aaas/v1/operations/$OPERATION_ID");
 	const append = curl("POST", `${taskPath}/$TASK_ID/inputs`, appendExample);
 	return `<article id="quick-start">
 <h1>快速开始</h1>
 <p class="intro">用 API Key 创建持续任务，轮询每轮结果，再为任务接入 MCP 工具。</p>
-<h2>1. 获取 API Key</h2>
+<h2>1. 确认 Base URL 并获取 API Key</h2>
+<p>Base URL 是调用 API 的服务地址。${configuredBaseUrl ? `当前环境使用 <code>${escapeHtml(apiBaseUrl)}</code>。` : "请向平台管理员获取当前环境的服务地址，并替换下方示例域名。"} 在 Base URL 后拼接接口路径，例如 <code>POST ${escapeHtml(apiBaseUrl)}${taskPath}</code>。</p>
 <p>请平台管理员在「接入管理 → API Key」签发并启用 Key，保存直接能力配置（至少包含可用模型）。如果需要 MCP，请同时授权相应的 Server 和工具。将 Key 保存在服务端密钥管理系统中，在请求中使用 <code>Authorization: Bearer &lt;API Key&gt;</code>。</p>
-<p>下列命令使用 Bash、curl 和 jq。把示例域名替换为管理员提供的服务地址，按提示输入真实 Key。页面中所有 ID、工单编号、Token 和响应值均为示例。</p>
-${codeBlock('BASE_URL="https://agent.example.com"\nread -rsp "Router API Key: " AAAS_API_KEY; echo', "设置服务地址和 Key")}
+<p>下列命令使用 Bash、curl 和 jq。按提示输入真实 Key。页面中所有 ID、工单编号、Token 和响应值均为示例。</p>
+${codeBlock(`BASE_URL="${apiBaseUrl}"\nread -rsp "Router API Key: " AAAS_API_KEY; echo`, "设置服务地址和 Key")}
 <h2>2. 创建纯模型 Task</h2>
 <p>Task 保存多轮上下文。每条 <code>prompt</code> 或 <code>input</code> 受理后产生一个 Operation，同一 Task 内按序执行。创建返回 HTTP 201 和两个 ID。设置 <code>mcp_servers: []</code> 可以显式关闭本轮 MCP。要进行纯模型测试，请同时确保 Key 未授权本地工具。</p>
 ${codeBlock(`IDEMPOTENCY_KEY="create-$(uuidgen)"\ncreated=$(\n  ${create}\n)\nprintf '%s\\n' "$created" | jq .\nTASK_ID=$(jq -er '.data.task_id' <<< "$created")\nOPERATION_ID=$(jq -er '.data.operation_id' <<< "$created")`, "创建并保存 ID")}

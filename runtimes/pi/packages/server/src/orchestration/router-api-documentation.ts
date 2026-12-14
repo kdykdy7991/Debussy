@@ -326,7 +326,7 @@ const componentSchemas = {
 							maxLength: 4096,
 							writeOnly: true,
 							description:
-								"每个 Server 条目内必填。纯凭据值，按该业务系统的要求获取。平台按规则注入敏感工具参数，每次 Operation 单独提供。",
+								"每个 Server 条目内必填。纯凭据值，按该业务系统的要求获取。平台按规则注入敏感工具参数。未提供条目时，使用 Key 为该 Server Revision 配置的托管凭据。",
 						},
 					},
 				},
@@ -1040,7 +1040,7 @@ export const routerOpenApi = {
 				summary: "查询单个 MCP Server 详情",
 				operationId: "getApiKeyMcpServer",
 				description:
-					"使用列表返回的 server_id 查询已授权工具、公开 input_schema 和 required_credentials。若 credential_requirements.tool_credential 为 true，在创建或追加请求的 credentials.servers[server_id].tool_credential 填入业务凭据。详情中的 parameter 表示平台注入的敏感参数，调用方无需将其写入 input。范围外返回 404。",
+					"使用列表返回的 server_id 查询已授权工具、公开 input_schema 和 required_credentials。若 credential_requirements.tool_credential 为 true，使用 Key 的托管业务凭据，或在本次创建或追加请求的 credentials.servers[server_id].tool_credential 提供业务凭据以覆盖托管值。详情中的 parameter 表示平台注入的敏感参数，调用方无需将其写入 input。范围外返回 404。",
 				parameters: [
 					{
 						name: "server_id",

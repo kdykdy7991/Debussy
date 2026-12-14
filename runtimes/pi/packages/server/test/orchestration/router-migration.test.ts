@@ -472,7 +472,7 @@ describe.skipIf(!pgUp)("Router V1 migration from the pre-Router baseline", () =>
 		})]));
 	});
 
-	test("Bash history requires protected local provenance while MCP history remains valid", async () => {
+	test("Sandbox tool history requires protected local provenance while MCP history remains valid", async () => {
 		const taskId = await makeTask();
 		const operationId = await makeOperation(taskId, 1, "queued");
 		const storeResult = async (visibility: boolean, payload: Record<string, string>) => client.run(
@@ -482,7 +482,9 @@ describe.skipIf(!pgUp)("Router V1 migration from the pre-Router baseline", () =>
 		);
 		await storeResult(false, { tool_name: "lookup", server_id: `mcp_${randomUUID()}` });
 		await storeResult(false, { tool_name: "bash", provider: "linux-bwrap" });
+		await storeResult(false, { tool_name: "read", provider: "linux-bwrap" });
 		await expectCode(storeResult(true, { tool_name: "bash", provider: "linux-bwrap" }), "23514");
+		await expectCode(storeResult(true, { tool_name: "read", provider: "linux-bwrap" }), "23514");
 		await expectCode(storeResult(false, { tool_name: "bash", provider: "invalid" }), "23514");
 	});
 

@@ -1,15 +1,18 @@
 import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { constants } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { arch, type as osType, release } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
 import {
 	type BashOperations,
 	createBashToolDefinition,
+	createReadToolDefinition,
 	defineTool,
+	detectSupportedImageMimeType,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type {
@@ -18,11 +21,20 @@ import type {
 	SandboxPythonPackage,
 	SandboxRuntimeInfo,
 } from "@earendil-works/pi-protocol";
+import {
+	openSandboxEgress,
+	sandboxEgressAllowlist,
+	sandboxProxyPort,
+	sandboxProxyRelay,
+	sandboxProxySocket,
+} from "./sandbox-egress.ts";
 
 export interface SandboxConfig {
 	readonly runtimeDir: string;
 	readonly workspaceDir: string;
 	readonly runner?: string;
+	readonly egressAllowlist?: ReadonlySet<string>;
+	readonly resolveEgressAllowlist?: () => Promise<ReadonlySet<string>>;
 }
 
 export interface SandboxPolicy {
@@ -46,6 +58,34 @@ const readiness = "PI_SANDBOX_READY";
 const maxOutputBytes = 32 * 1024;
 // Keep output below Pi's line truncation threshold too, so it never spills to host temp.
 const maxOutputLines = 1_000;
+const workspaceMount = "/workspace";
+const maxReadBytes = 8 * 1024 * 1024;
+
+const readWorkspaceFile = `
+import base64
+import os
+import stat
+import sys
+
+path = base64.b64decode(sys.argv[1]).decode()
+parts = path.split("/")
+fd = os.open("${workspaceMount}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    for component in parts[:-1]:
+        child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        os.close(fd)
+        fd = child
+    child = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    with os.fdopen(child, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            sys.exit(1)
+        data = file.read(${maxReadBytes + 1})
+        if len(data) > ${maxReadBytes}:
+            sys.exit(2)
+        sys.stdout.buffer.write(base64.b64encode(data))
+finally:
+    os.close(fd)
+`;
 
 export class SandboxError extends Error {
 	readonly code: SandboxFailure;
@@ -59,7 +99,7 @@ export function sandboxConfigFromEnv(env: NodeJS.ProcessEnv): SandboxConfig | un
 	const runtimeDir = env.PI_SANDBOX_RUNTIME_DIR;
 	const workspaceDir = env.PI_SANDBOX_WORKSPACE_DIR;
 	if (!runtimeDir || !workspaceDir) return undefined;
-	return { runtimeDir, workspaceDir };
+	return { runtimeDir, workspaceDir, egressAllowlist: sandboxEgressAllowlist(env.PI_SANDBOX_EGRESS_ALLOWLIST) };
 }
 
 function contains(parent: string, child: string): boolean {
@@ -116,6 +156,7 @@ export async function inspectSandbox(config: SandboxConfig | undefined): Promise
 				runner,
 				runtime,
 				workspace,
+				config.egressAllowlist,
 				probeCommand,
 				Date.now() + 5_000,
 				{
@@ -140,7 +181,7 @@ export async function inspectSandbox(config: SandboxConfig | undefined): Promise
 				runtimeReadOnly: true,
 				workspaceMount: "/workspace",
 				workspaceScope: "task",
-				network: "isolated",
+				network: config.egressAllowlist?.size ? "allowlisted_proxy" : "isolated",
 				executionPolicy: "per_bash_call",
 				dependencyMode: "offline_preinstalled",
 				runtimes: inventory.runtimes,
@@ -192,6 +233,7 @@ print(json.dumps(dict(
 
 export interface SandboxExecution {
 	readonly tool: ToolDefinition;
+	readonly read: ToolDefinition;
 	readonly failure: SandboxFailure | undefined;
 	close(): Promise<void>;
 }
@@ -224,33 +266,58 @@ export async function openSandbox(
 	const active = new Set<Promise<unknown>>();
 	let failure: SandboxFailure | undefined;
 	let unconfirmed = false;
+	function track<T>(execution: Promise<T>): Promise<T> {
+		active.add(execution);
+		const remove = () => active.delete(execution);
+		void execution.then(remove, remove);
+		return execution;
+	}
+	async function readEgressAllowlist(signal: AbortSignal) {
+		signal.throwIfAborted();
+		if (!config?.resolveEgressAllowlist) return config?.egressAllowlist;
+		const listener = new AbortController();
+		try {
+			return await Promise.race([
+				once(signal, "abort", { signal: listener.signal }).then(() => {
+					throw signal.reason;
+				}),
+				config.resolveEgressAllowlist().catch(() => {
+					throw new SandboxError("SANDBOX_UNAVAILABLE");
+				}),
+			]);
+		} finally {
+			listener.abort();
+		}
+	}
 	const operations: BashOperations = {
 		exec(command, _cwd, options) {
 			const signals = [signal, owner.signal];
 			if (options.signal) signals.push(options.signal);
 			const commandSignal = AbortSignal.any(signals);
-			const execution = runCommand(
-				runner,
-				runtime,
-				workspace,
-				command,
-				policy.deadlineAt,
-				{ ...options, signal: commandSignal },
-				() => {
-					unconfirmed = true;
-				},
-				onResult,
-			).catch((error: unknown) => {
-				if (error instanceof SandboxError) failure ??= error.code;
-				throw error;
-			});
-			active.add(execution);
-			const remove = () => active.delete(execution);
-			void execution.then(remove, remove);
-			return execution;
+			const execution = readEgressAllowlist(commandSignal)
+				.then((allowlist) =>
+					runCommand(
+						runner,
+						runtime,
+						workspace,
+						allowlist,
+						command,
+						policy.deadlineAt,
+						{ ...options, signal: commandSignal },
+						() => {
+							unconfirmed = true;
+						},
+						onResult,
+					),
+				)
+				.catch((error: unknown) => {
+					if (error instanceof SandboxError) failure ??= error.code;
+					throw error;
+				});
+			return track(execution);
 		},
 	};
-	const definition = createBashToolDefinition("/workspace", {
+	const definition = createBashToolDefinition(workspaceMount, {
 		operations,
 		exposeSessionEnvironment: false,
 	});
@@ -268,12 +335,75 @@ export async function openSandbox(
 	}
 	const available = corePackages.filter((name) => !installed || installed.has(name.toLowerCase()));
 	const packageList = available.length > 0 ? available.join(", ") : "the Python standard library";
-	const description = `Run Bash in the isolated Task workspace (/workspace). Python, Node.js and Bash are provided. Python has these preinstalled libraries: ${packageList}. Use them for data analysis, file I/O and Excel/Word/PNG chart reports (matplotlib renders with the Agg backend). The runtime is fixed and read-only; do not pip/npm install packages during a task. If a library is missing, prefer the standard library or an installed alternative, otherwise state that the task cannot be completed. Network is unavailable. Files under /workspace are available to later Operations of this Task.`;
+	const hasDownloadTool = await access(join(runtime, "usr/bin/sandbox-fetch"), constants.X_OK).then(
+		() => true,
+		() => false,
+	);
+	const network = (await readEgressAllowlist(signal))?.size
+		? "HTTP and HTTPS can use the configured proxy for allowed IPv4 addresses. " +
+			(hasDownloadTool
+				? "Use sandbox-fetch 'URL' /workspace/filename for downloads. It uses curl, retries transient failures once, and returns nonzero on failure."
+				: "Use a client that honors the proxy environment, such as Python urllib.")
+		: "Network is unavailable.";
+	const description = `Run Bash in the isolated Task workspace (/workspace). Python, Node.js and Bash are provided. Python has these preinstalled libraries: ${packageList}. Use them for data analysis, file I/O and Excel/Word/PNG chart reports (matplotlib renders with the Agg backend). The runtime is fixed and read-only; do not pip/npm install packages during a task. If a library is missing, prefer the standard library or an installed alternative, otherwise state that the task cannot be completed. ${network} Files under /workspace are available to later Operations of this Task.`;
+	const readDefinition = createReadToolDefinition(workspaceMount);
 	return {
 		tool: defineTool({
 			...definition,
 			executionMode: "sequential",
 			description,
+		}),
+		read: defineTool({
+			...readDefinition,
+			executionMode: "sequential",
+			description:
+				"Read a regular file within this Task's /workspace (up to 8 MiB). Use this to view images saved or cropped by Bash. Images are returned as attachments.",
+			execute(toolCallId, args, toolSignal, onUpdate, ctx) {
+				const commandSignal = AbortSignal.any([signal, owner.signal, ...(toolSignal ? [toolSignal] : [])]);
+				return track(
+					(async () => {
+						const target = resolve(workspaceMount, args.path);
+						if (!contains(workspaceMount, target) || target === workspaceMount || target.includes("\0")) {
+							throw new Error("read only accepts files within /workspace");
+						}
+						const pathArgument = Buffer.from(relative(workspaceMount, target)).toString("base64");
+						const chunks: Buffer[] = [];
+						const { exitCode } = await runCommand(
+							runner,
+							runtime,
+							workspace,
+							undefined,
+							`/usr/bin/python3 -I -S - '${pathArgument}' <<'PI_WORKSPACE_READ'\n${readWorkspaceFile}PI_WORKSPACE_READ`,
+							policy.deadlineAt,
+							{ signal: commandSignal, onData: (chunk) => chunks.push(chunk) },
+							() => {
+								unconfirmed = true;
+							},
+							undefined,
+							{ bytes: Math.ceil(maxReadBytes / 3) * 4 + 1, lines: Infinity },
+						);
+						if (exitCode === 2) throw new Error("read file exceeds 8 MiB");
+						if (exitCode !== 0)
+							throw new Error("read requires a regular file without symbolic links within /workspace");
+						const bytes = Buffer.from(Buffer.concat(chunks).toString("ascii"), "base64");
+						const reader = createReadToolDefinition(workspaceMount, {
+							operations: {
+								resolvePath: () => target,
+								access: async () => {},
+								readFile: async () => bytes,
+								detectImageMimeType: async () => detectSupportedImageMimeType(bytes),
+							},
+						});
+						const result = await reader.execute(toolCallId, args, commandSignal, onUpdate, ctx);
+						return {
+							...result,
+							content: result.content.map((item) =>
+								item.type === "text" ? { ...item, text: item.text.replaceAll("\0", "?") } : item,
+							),
+						};
+					})(),
+				);
+			},
 		}),
 		get failure() {
 			return failure;
@@ -292,6 +422,7 @@ async function runCommand(
 	runner: string,
 	runtime: string,
 	workspace: string,
+	egressAllowlist: ReadonlySet<string> | undefined,
 	command: string,
 	deadlineAt: number,
 	{ signal, timeout, onData }: CommandOptions,
@@ -303,9 +434,21 @@ async function runCommand(
 	if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) {
 		throw new Error("Invalid timeout: must be a finite positive number of seconds");
 	}
-	const remaining = deadlineAt - Date.now();
+	const requestedAt = Date.now();
+	const remaining = deadlineAt - requestedAt;
 	const budget = Math.min(remaining, timeout === undefined ? remaining : timeout * 1_000);
 	if (!Number.isFinite(budget) || budget <= 0) throw new Error(`timeout:${Math.max(0, budget) / 1_000}`);
+	const proxy = egressAllowlist?.size
+		? await openSandboxEgress(egressAllowlist).catch(() => {
+				throw new SandboxError("SANDBOX_UNAVAILABLE");
+			})
+		: undefined;
+	const remainingBudget = budget - (Date.now() - requestedAt);
+	if (signal.aborted || remainingBudget <= 0) {
+		await proxy?.close();
+		throw new Error(signal.aborted ? "aborted" : `timeout:${budget / 1_000}`);
+	}
+	const proxyUrl = `http://127.0.0.1:${sandboxProxyPort}`;
 	// The trusted wrapper announces readiness before passing the command as an argument.
 	// PID 1 exits with the command and the kernel then reaps its PID namespace.
 	const args = [
@@ -348,7 +491,27 @@ async function runCommand(
 		"--setenv",
 		"PYTHONPATH",
 		"/usr/lib/python3/dist-packages",
+		...(proxy
+			? [
+					"--ro-bind",
+					proxy.path,
+					sandboxProxySocket,
+					"--setenv",
+					"http_proxy",
+					proxyUrl,
+					"--setenv",
+					"https_proxy",
+					proxyUrl,
+					"--setenv",
+					"HTTP_PROXY",
+					proxyUrl,
+					"--setenv",
+					"HTTPS_PROXY",
+					proxyUrl,
+				]
+			: []),
 		"--",
+		...(proxy ? ["/usr/bin/node", "-e", sandboxProxyRelay, "--"] : []),
 		"/usr/bin/bash",
 		"--noprofile",
 		"--norc",
@@ -368,7 +531,7 @@ async function runCommand(
 			durationMs: Math.round(performance.now() - started),
 		});
 	};
-	return new Promise((resolve, reject) => {
+	return new Promise<{ exitCode: number | null }>((resolve, reject) => {
 		let child: ChildProcessByStdio<null, Readable, Readable>;
 		try {
 			child = spawn(runner, args, { cwd: "/", env: {}, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -416,7 +579,7 @@ async function runCommand(
 		const timer = setTimeout(() => {
 			stopCause ??= "timeout";
 			terminate();
-		}, budget);
+		}, remainingBudget);
 		const forward = (chunk: Buffer) => {
 			if (!ready || truncated) return;
 			const available = chunk.subarray(0, limits.bytes - bytes);
@@ -473,5 +636,5 @@ async function runCommand(
 		});
 		signal.addEventListener("abort", abort, { once: true });
 		if (signal.aborted) abort();
-	});
+	}).finally(() => proxy?.close());
 }

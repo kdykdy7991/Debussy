@@ -13,7 +13,7 @@
 - 响应包络：`{ "data": ..., "requestId": "..." }`；错误包络：`{ "error": { "code", "message", "requestId", "retryable" } }`。
 - 游标：`after` 为非负十进制字符串，最大 9223372036854775807，建议原样传回；`GET /tasks/{id}` 与 `GET /tasks/{id}/events` 的 `limit` 默认 50、上限 200。响应返回 `next_cursor` 与 `has_more`，客户端按 sequence 去重；公开 Events 的 `sequence` 为十进制字符串。
 - 输入正文唯一存于 `user.message` History 事件的 `payload.text`；Operation 只存 `input_event_sequence`，复合外键保证事件、Operation 与 Task 同属。Task 不保存输入副本。History 只有一个递增 sequence；`user.message`、`assistant.message`、`tool.call`、`tool.result` 为原始事实，不进入公开 Events；公开 Events 为按类型绑定严格 payload 的投影视图。
-- 排队默认 1 小时，平台凭据上限 30 分钟；受理预算检查按前序剩余预算、本次执行预算与余量协调两者，V1 无凭据续期接口。前序失败只导致已排队 Operation 被取消，取消原因为 `PREDECESSOR_FAILED`；调用方仍可提交新输入。
+- 排队默认 1 小时，单个 Operation 执行预算最多 300 秒，平台凭据上限 30 分钟。受理时按前序剩余预算、本次执行预算和余量检查凭据窗口，V1 无凭据续期接口。前序失败只导致已排队 Operation 被取消，取消原因为 `PREDECESSOR_FAILED`；调用方仍可提交新输入。
 - `operation.progress` 可选，字段白名单仅 `stage`、`stage_at`、`tools_completed`、`tools_total`、`updated_at`。来源只可是可验证执行阶段/工具完成计数；禁止模型思考、工具原始参数与原始返回。
 
 ## 凭据结构
@@ -30,7 +30,7 @@
 }
 ```
 
-连接凭据由 MCP 管理中心提供。授权工具存在敏感参数映射时，本次请求需提供对应 Server 的 tool_credential；没有业务凭据要求时可省略 credentials。敏感参数名与工具范围由 MCP Revision 规则确定，响应和错误不回显秘密值。
+连接凭据由 MCP 管理中心提供。授权工具存在敏感参数映射时，优先使用请求提供的 tool_credential，否则使用当前 Key 为该 Server Revision 配置的加密业务凭据。两者均缺失时报 MISSING_CREDENTIAL。显式禁用 MCP 时不读取托管凭据。敏感参数名与工具范围由 MCP Revision 规则确定，响应和错误不回显秘密值。
 
 ## 1. POST /api/aaas/v1/tasks
 
@@ -216,16 +216,18 @@ History 完整类型：`task.created`、`operation.accepted`、`operation.queued
 | 路径 | 行为 |
 | --- | --- |
 | `POST /` | `router_only: true` 创建 Router-only Key。管理端默认选择此模式，配置直接能力后即可受理 Router 请求。 |
-| `GET /{key_id}/router` | 读取 `scope`、`capabilityRevision`、`capabilities` 与 `canRollback`。 |
-| `PUT /{key_id}/router` | 提交 `expected_revision` 与完整 `capabilities`。已配置的 Key 保持范围，旧 Key 首次保存成功后进入双入口。 |
+| `GET /{key_id}/router` | 读取 `scope`、`capabilityRevision`、`capabilities`、`canRollback` 与已配置托管凭据的 Server ID 列表 `configuredToolCredentials`。 |
+| `PUT /{key_id}/router` | 提交 `expected_revision` 与完整 `capabilities`。可选 `tool_credentials` 按 Server ID 写入或替换凭据，`null` 清除。未改动且仍授权同一 Server Revision 的凭据保留。已配置的 Key 保持范围，旧 Key 首次保存成功后进入双入口。 |
 | `PATCH /{key_id}/router` | `cutover` 需要 `expected_revision`、`migration_confirmed: true`。`rollback` 需要 `expected_revision`、已留档的切换记录及可用旧配置。两个动作都递增修订并写入审计。 |
 | `GET /{key_id}/router/tasks` | 按 `after` Task ID 分页列出任务，并返回该 Key 的 Router Usage 汇总。 |
 | `GET /{key_id}/router/tasks/{task_id}` | 查看任务、Operation 分页、Usage 和当前占用状态。 |
 | `GET /{key_id}/router/tasks/{task_id}/history` | 按 `after`、`limit` 读取事件摘要，标明模型与工具结果是否进入后续上下文；管理员态同时返回经脱敏的事件 `payload` 与 `redacted` 标记，供执行记录逐项展开。 |
 | `GET /{key_id}/router/operations/{operation_id}` | 读取 Operation 详情和 Usage。 |
-| `GET /{key_id}/router/operations/{operation_id}/trajectory` | 读取当前 Operation 的调用摘要 `{ entries, next_cursor }`；`limit` 默认 50、最多 200，`after` 使用上一页游标。返回模型或 MCP 工具名、起止时间、已记录耗时与调用状态；首屏另返回诊断 `context` 与独立的跨 Operation `handoffs`（含 Handoff 正文、来源和限制），`context` 保持原有最小投影。找不到归属时返回 `404 OPERATION_NOT_ACCESSIBLE`。 |
+| `GET /{key_id}/router/operations/{operation_id}/trajectory` | 读取当前 Operation 的调用摘要 `{ entries, next_cursor }`；`limit` 默认 50、最多 200，`after` 使用上一页游标。返回模型、MCP 和 Bash 调用的名称、起止时间、已记录耗时与状态。可用 `kind=model` 读取模型调用，或用 `kind=bash` 读取 Bash 调用及已脱敏的命令和输出。普通和模型调用查询的首屏另返回诊断 `context` 与独立的跨 Operation `handoffs`（含 Handoff 正文、来源和限制）。找不到归属时返回 `404 OPERATION_NOT_ACCESSIBLE`。 |
 | `GET /{key_id}/router/operations/{operation_id}/llm-calls/{call_index}/context` | 按需读取单次 LLM 调用保存的 Request Context 原文（`orchestration_llm_calls.request_payload`），经统一规则脱敏并标注 `source` / `redacted`；无对应记录返回 `404`。这不是 HTTP 原始报文，未保存的数据不补写。 |
 | `GET /legacy-configuration-status` | `writable: false` 时，旧 AaaS 兼容入口提供历史读取。旧配置写入返回 `409 LEGACY_CONFIGURATION_RETIRED`。 |
+| `GET /sandbox/egress` | 读取当前租户的 Bash 出站白名单 `{ entries, revision }`。 |
+| `PUT /sandbox/egress` | 提交 `{ entries, expected_revision }`，每项为确切的 IPv4 地址，共最多 128 项。保存后返回新名单和修订号，并写入审计。空名单切换为离线，修订冲突返回 `409 SANDBOX_EGRESS_REVISION_CONFLICT`。 |
 
 `trajectory` 首屏可在 `context.inheritance` 返回内部 `context.inheritance` 事件的序号、创建时间和决策元数据。元数据包括冻结能力快照与 Worker 实例指纹、可用性、前序 Handoff 引用及采用的投影、回退或降级原因。投影被预算拒绝时标识为最后评估结果。已有 `context.events` 和公开 Events 维持各自的契约。
 

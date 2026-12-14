@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { defineConfig, type PluginOption } from "vite";
-import { lanAdminAccess } from "./vite-lan-admin.ts";
+import { createLanAdminNetworks, lanAdminAccess } from "./vite-lan-admin.ts";
 
 /**
  * `PI_WEB_TARGET` 控制本入口的产物裁剪：
@@ -24,6 +24,7 @@ const isSingle = isAdminOnly || isEmbedOnly;
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 const lanAdminConfig = fileURLToPath(new URL("../../.env.web.lan-admin.local", import.meta.url));
 const embedSourceRoots = ["src", "../client/src", "../protocol/src"].map((path) => resolve(projectRoot, path));
+const privateNetworks = createLanAdminNetworks();
 
 /**
  * 读取 dev 模式的 admin token。dev:admin 脚本通过 `PI_CONTROL_ADMIN_TOKEN_FILE`
@@ -53,7 +54,7 @@ function routeRewritePlugin(): PluginOption {
 					remoteAddress === "127.0.0.1" ||
 					remoteAddress === "::1" ||
 					remoteAddress === "::ffff:127.0.0.1";
-				if (!isLocalRequest && !isPublicEmbedDevPath(url)) {
+				if (!isLocalRequest && !isPublicEmbedDevPath(url) && !isPublicAaasDocsDevRequest(req.method, url, remoteAddress)) {
 					const access = !isEmbedOnly && devAdminToken
 						? await lanAdminAccess(lanAdminConfig, req, res).catch(() => undefined)
 						: undefined;
@@ -154,6 +155,14 @@ export default defineConfig({
 		},
 	},
 });
+
+/** Allow the public Router reference and its assets from private IPv4 networks. */
+export function isPublicAaasDocsDevRequest(method: string | undefined, url: string, remoteAddress: string | undefined): boolean {
+	const path = url.split("?", 1)[0];
+	return !isEmbedOnly && method === "GET" &&
+		/^\/api\/aaas-docs(?:\/?|\/router\.(?:css|js)|\/v1\/public\/openapi\.json)$/.test(path) &&
+		privateNetworks?.check(remoteAddress?.replace(/^::ffff:/, "") ?? "", "ipv4") === true;
+}
 
 /** These Embed routes are available on LAN without the optional admin login. */
 export function isPublicEmbedDevPath(url: string): boolean {

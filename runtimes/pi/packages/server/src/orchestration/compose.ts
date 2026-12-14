@@ -42,7 +42,8 @@ export async function composeOrchestration(options: {
 	if (typeof SettingsManager.prototype.setRuntimeCompactionMode !== "function")
 		throw new Error("AaaS requires a matching pi-coding-agent build; rebuild the workspace before starting");
 	const { control } = options;
-	const store = new OrchestrationStore(control.client, control.tenantId, new WorkCredentialBox(options.masterKey));
+	const credentialBox = new WorkCredentialBox(options.masterKey);
+	const store = new OrchestrationStore(control.client, control.tenantId, credentialBox);
 	const apiKeys = new ApiKeyStore(control.client, control.tenantId, options.masterKey);
 	const idempotency = new IdempotencyKeyring({ masterKey: options.masterKey });
 	const mcpGuard = new McpRunGuard();
@@ -121,6 +122,7 @@ export async function composeOrchestration(options: {
 		routerAdmin: createRouterAdmin({
 			client: control.client, tenantId: control.tenantId, repos: control.repositories, router,
 			sandboxConfig: options.sandboxConfig,
+			credentialBox,
 			listModels: async () => {
 				const models = await control.controlService.listLlmModels();
 				if (!models.ok) throw new OrchestrationError(503, "MODEL_CATALOG_UNAVAILABLE", "无法加载模型目录");

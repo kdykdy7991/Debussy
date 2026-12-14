@@ -154,16 +154,22 @@ interface Harness {
 	audits: Record<string, unknown>[];
 	receivedCalls: { name: string; args: Record<string, unknown>; signal?: AbortSignal }[];
 	connect: ReturnType<typeof vi.fn>;
+	closeMcp: ReturnType<typeof vi.fn>;
+	platformSecret: ReturnType<typeof vi.fn>;
 	mcpSecretsGet: ReturnType<typeof vi.fn>;
 	box: WorkCredentialBox;
 }
 
-function createHarness(options: { holdTool?: boolean; resultText?: string; missingSecret?: boolean } = {}): Harness {
+function createHarness(
+	options: { holdTool?: boolean; resultText?: string; missingSecret?: boolean; rejectOnClose?: boolean } = {},
+): Harness {
 	const box = new WorkCredentialBox(new Uint8Array(32).fill(9));
 	const audits: Record<string, unknown>[] = [];
 	const receivedCalls: { name: string; args: Record<string, unknown>; signal?: AbortSignal }[] = [];
 	const mcpSecretsGet = vi.fn(async () => options.missingSecret ? undefined : ({}));
-	const connect = vi.fn(async () => ({
+	const closeMcp = vi.fn(async () => {});
+	const platformSecret = vi.fn(() => "PLATFORM_SECRET");
+	const connect = vi.fn(async (connection?: { onAuthenticationFailure?: () => void }) => ({
 		listTools: async () => [],
 		callTool: async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
 			receivedCalls.push({ name, args, signal });
@@ -178,7 +184,11 @@ function createHarness(options: { holdTool?: boolean; resultText?: string; missi
 			}
 			return { content: [{ type: "text", text: options.resultText ?? "ok" }] };
 		},
-		close: async () => {},
+		close: async () => {
+			await closeMcp();
+			// A server may reject the old credential on session termination after rotation.
+			if (options.rejectOnClose) connection?.onAuthenticationFailure?.();
+		},
 	}));
 	const repositories = {
 		mcpServers: {
@@ -194,7 +204,7 @@ function createHarness(options: { holdTool?: boolean; resultText?: string; missi
 
 	const factory = createMcpRuntimeToolFactory({
 		repositories,
-		secretBox: { open: () => "PLATFORM_SECRET" } as never,
+		secretBox: { open: platformSecret } as never,
 		connect: connect as never,
 		protectTool,
 	});
@@ -213,7 +223,7 @@ function createHarness(options: { holdTool?: boolean; resultText?: string; missi
 			audits.push(record as unknown as Record<string, unknown>);
 		},
 	});
-	return { executor, session, audits, receivedCalls, connect, mcpSecretsGet, box };
+	return { executor, session, audits, receivedCalls, connect, closeMcp, platformSecret, mcpSecretsGet, box };
 }
 
 function sealCredentials(box: WorkCredentialBox, expiresAt: Date = new Date(Date.now() + 60_000)) {
@@ -267,6 +277,36 @@ async function callTool(harness: Harness): Promise<unknown> {
 }
 
 describe("Router Operation 的共享 MCP 工具保护", () => {
+	test("同轮并发及后续调用复用会话，凭据轮换后重新建连并关闭旧会话", async () => {
+		const harness = createHarness({ rejectOnClose: true });
+		const authorizeMcpCall = vi.fn(async () => {});
+		const execution = harness.executor.execute({
+			...REQUEST,
+			credentials: sealCredentials(harness.box),
+			authorizeMcpCall,
+		});
+		await vi.waitFor(() => expect(harness.session.tools.length).toBeGreaterThan(0));
+
+		await Promise.all([callTool(harness), callTool(harness)]);
+		await callTool(harness);
+		expect(harness.connect).toHaveBeenCalledTimes(1);
+		expect(harness.closeMcp).not.toHaveBeenCalled();
+		expect(harness.receivedCalls).toHaveLength(3);
+
+		harness.platformSecret.mockReturnValue("ROTATED_PLATFORM_SECRET");
+		await callTool(harness);
+		expect(harness.connect).toHaveBeenCalledTimes(2);
+		expect(harness.connect).toHaveBeenLastCalledWith(expect.objectContaining({ bearerToken: "ROTATED_PLATFORM_SECRET" }));
+		expect(harness.closeMcp).toHaveBeenCalledTimes(1);
+		expect(harness.mcpSecretsGet).toHaveBeenCalledTimes(4);
+		expect(authorizeMcpCall).toHaveBeenCalledTimes(8);
+
+		harness.session.finish();
+		await expect(execution).resolves.toMatchObject({ status: "completed" });
+		expect(harness.closeMcp).toHaveBeenCalledTimes(2);
+		expect(harness.audits).toHaveLength(4);
+	});
+
 	test("模型看不到平台注入的参数，凭据只注入到被映射的那次调用", async () => {
 		const harness = createHarness();
 		const execution = harness.executor.execute({ ...REQUEST, credentials: sealCredentials(harness.box) });
@@ -398,7 +438,36 @@ describe("Router Operation 的共享 MCP 工具保护", () => {
 		expect(outcome.status).toBe("cancelled");
 		expect(harness.session.aborted).toBe(1);
 		expect(harness.receivedCalls[0]?.signal?.aborted).toBe(true);
+		expect(harness.closeMcp).toHaveBeenCalledTimes(1);
 		expect(harness.audits[0]).toMatchObject({ outcome: "cancelled" });
+	});
+
+	test("取消期间完成握手的会话也会关闭，工具请求不会外发", async () => {
+		const harness = createHarness();
+		const controller = new AbortController();
+		const remoteCall = vi.fn();
+		let finishHandshake!: () => void;
+		harness.connect.mockImplementation(async () => {
+			await new Promise<void>((resolve) => {
+				finishHandshake = resolve;
+			});
+			return { listTools: async () => [], callTool: remoteCall, close: harness.closeMcp };
+		});
+		const execution = harness.executor.execute({
+			...REQUEST,
+			credentials: sealCredentials(harness.box),
+			signal: controller.signal,
+		});
+		await vi.waitFor(() => expect(harness.session.tools.length).toBeGreaterThan(0));
+		const tool = expect(callTool(harness)).rejects.toMatchObject({ name: "AbortError" });
+		await vi.waitFor(() => expect(harness.connect).toHaveBeenCalledTimes(1));
+		controller.abort();
+		finishHandshake();
+
+		await tool;
+		await expect(execution).resolves.toMatchObject({ status: "cancelled" });
+		expect(remoteCall).not.toHaveBeenCalled();
+		expect(harness.closeMcp).toHaveBeenCalledTimes(1);
 	});
 
 	test("含凭据的 MCP 返回使 Operation 失败，错误和审计不带原文", async () => {
