@@ -5,6 +5,26 @@ import { startMcpAutoSync } from "../../src/publishing/mcp/auto-sync.ts";
 import type { PublishingRepositories } from "../../src/publishing/repositories.ts";
 
 describe("MCP automatic discovery", () => {
+	it("checks every six hours and skips servers with automatic sync off", async () => {
+		vi.useFakeTimers();
+		const list = vi.fn(async () => [{ status: "enabled", autoSync: false }]);
+		const syncMcpTools = vi.fn();
+		const worker = startMcpAutoSync({
+			tenantId: newTenantId(),
+			repositories: { mcpServers: { list } } as unknown as PublishingRepositories,
+			service: { syncMcpTools } as unknown as ControlService,
+		});
+		try {
+			await vi.advanceTimersByTimeAsync(6 * 3600000 - 1);
+			expect(list).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(list).toHaveBeenCalledTimes(2);
+			expect(syncMcpTools).not.toHaveBeenCalled();
+		} finally {
+			await worker.close();
+			vi.useRealTimers();
+		}
+	});
 	it("runs another scan when a change notification arrives during a scan", async () => {
 		let release: (() => void) | undefined;
 		const list = vi.fn(async () => {

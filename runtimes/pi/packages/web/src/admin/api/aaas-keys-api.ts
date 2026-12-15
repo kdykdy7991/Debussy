@@ -25,7 +25,7 @@ export interface AaasKey {
 export interface RouterCapabilities {
 	context_protocol_version?: RouterContextProtocol;
 	model: { provider: string; model_id: string; parameters: Record<string, string | number | boolean | null> };
-	mcp_servers: { server_id: string; revision: number; authentication: "none" | "bearer" | "api_key"; tool_allowlist: string[] }[];
+	mcp_servers: { server_id: string; revision: number; follow?: "all" | "selected"; authentication: "none" | "bearer" | "api_key"; tool_allowlist: string[] }[];
 	local_tools?: "bash"[];
 	skills: { skill_id: string; revision: number; artifact_hash: string }[];
 	execution_policy: { max_pending_operations: number; queue_timeout_ms: number; credential_max_ms: number };

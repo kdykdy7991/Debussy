@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { TransactionSql } from "postgres";
-import type { TenantId } from "../publishing/domain/ids.ts";
+import type { McpServerId, TenantId } from "../publishing/domain/ids.ts";
 import { fromPublicId, newMcpToolId, newRequestId, parseId } from "../publishing/domain/ids.ts";
 import type { McpToolRecord, PublishingRepositories } from "../publishing/repositories.ts";
 import { canonicalJson, sha256Hex } from "../publishing/runtime-spec/hash.ts";
@@ -142,18 +142,32 @@ export function validateSensitiveBindings(
 export function inheritSensitiveBindings(
 	previous: readonly McpToolRecord[],
 	next: readonly Omit<McpToolRecord, "mcpRevision">[],
+	inherit = false,
 ): readonly (Omit<McpToolRecord, "mcpRevision"> & { sensitiveBindings: SensitiveBindings })[] {
+	// Only a uniform, reviewed rule set can serve as a template for future tools.
+	const template = previous[0]?.sensitiveBindings;
+	const uniform = inherit && template?.length && previous.every((tool) =>
+		tool.sensitiveBindings?.length === template.length && template.every((rule) =>
+			tool.sensitiveBindings?.some((item) => item.parameter === rule.parameter && item.credentialId === rule.credentialId)));
 	return next.map((tool) => {
+		if (uniform) {
+			const bindings = template.map((rule) => ({ ...rule, toolName: tool.name }));
+			try {
+				validateSensitiveBindings(template[0].mcpServerId, [tool], bindings);
+				return { ...tool, sensitiveBindings: bindings };
+			} catch {
+				return { ...tool, sensitiveBindings: null };
+			}
+		}
 		const old = previous.find(
 			(entry) =>
 				entry.name === tool.name &&
 				entry.inputSchemaHash === tool.inputSchemaHash &&
-				entry.description === tool.description,
+				(inherit || entry.description === tool.description),
 		);
 		return {
 			...tool,
-			// A new or changed tool has no reviewed rules until an administrator
-			// publishes them; it cannot be authorized by a Router Key meanwhile.
+			// Unreviewed tools stay unavailable to Router Keys.
 			sensitiveBindings: old ? (old.sensitiveBindings ?? null) : null,
 		};
 	});
@@ -185,6 +199,7 @@ export async function saveDirectCapabilities(options: {
 	readonly expectedRevision: number;
 	/** Internal provisioning may specify scope. Admin edits preserve it, or enable dual entry. */
 	readonly scope?: RouterCapabilityScope;
+	readonly followingServer?: string;
 	readonly capabilities: unknown;
 	readonly requestId?: string;
 	readonly credentialBox?: WorkCredentialBox;
@@ -223,6 +238,9 @@ export async function saveDirectCapabilities(options: {
 			if (!revision || revision.authentication !== server.authentication) throw unavailable();
 			const tools = await repos.mcpServers.listTools({ tenantId: tenantId as TenantId }, internalId as never, server.revision, tx);
 			const allowed = new Set(server.tool_allowlist);
+			if (server.follow === "all" && allowed.size !== tools.length)
+				throw capabilityError("CAPABILITY_UNAVAILABLE", "全部跟随需要授权该版本全部工具");
+			if (options.followingServer === server.server_id && record.currentRevision !== server.revision) throw unavailable();
 			for (const name of allowed) if (!tools.some((tool) => tool.name === name)) throw unavailable();
 			if (revision.sensitiveBindings == null)
 				throw capabilityError(
@@ -243,6 +261,15 @@ export async function saveDirectCapabilities(options: {
 				};
 			} else if (replacement === undefined && eligible && existing[server.server_id]?.revision === server.revision) {
 				nextCredentials[server.server_id] = existing[server.server_id];
+			} else if (options.followingServer === server.server_id && existing[server.server_id]) {
+				const saved = existing[server.server_id];
+				if (!eligible || !options.credentialBox) throw unavailable();
+				const scopeFor = (rev: number) => routerKeyToolCredentialScope(tenantId, keyId, server.server_id, rev);
+				nextCredentials[server.server_id] = {
+					revision: server.revision,
+					sealed: options.credentialBox.sealValue(scopeFor(server.revision),
+						options.credentialBox.openValue(scopeFor(saved.revision), saved.sealed)),
+				};
 			}
 			for (const tool of tools.filter((entry) => allowed.has(entry.name))) {
 				if (tool.sensitiveBindings == null)
@@ -281,7 +308,7 @@ export async function saveDirectCapabilities(options: {
 			tenantId,
 			keyId,
 			options.requestId ?? newRequestId(),
-			{ capability_revision: expectedRevision + 1, capability_scope: scope },
+			{ capability_revision: expectedRevision + 1, capability_scope: scope, following_server: options.followingServer },
 		);
 		return { capabilityRevision: expectedRevision + 1, scope, configuredToolCredentials: Object.keys(nextCredentials) };
 	});
@@ -573,4 +600,43 @@ export async function publishMcpSensitiveRules(options: {
 		);
 	}
 	return { revision: created.revision, created: true, sensitiveBindings: expanded };
+}
+
+/** Retry skipped bindings on the next scan, including scans without catalog changes. */
+export async function followMcpRevision(
+	client: PostgresClient, repos: PublishingRepositories, credentialBox: WorkCredentialBox | undefined,
+	tenantId: TenantId, mcpServerId: McpServerId, revision: number,
+): Promise<number> {
+	const serverId = `mcp_${mcpServerId}`;
+	const keys = await client.run(
+		`select id, direct_capabilities, direct_capability_revision from aaas_api_keys
+		 where tenant_id=$1 and status='enabled' and router_capability_scope in ('router','dual')
+		 and direct_capabilities->'mcp_servers' @> jsonb_build_array(jsonb_build_object('server_id', $2::text))`,
+		tenantId, serverId,
+	);
+	if (!keys.length) return 0;
+	const scope = { tenantId };
+	const current = await repos.mcpServers.getRevision(scope, mcpServerId, revision);
+	if (!current) throw unavailable();
+	const tools = await repos.mcpServers.listTools(scope, mcpServerId, revision);
+	let skipped = 0;
+	for (const key of keys) {
+		try {
+			const capabilities = storedDirectCapabilitiesSchema.parse(key.direct_capabilities);
+			const entry = capabilities.mcp_servers.find((item) => item.server_id === serverId);
+			if (!entry?.follow || entry.revision >= revision) continue;
+			const old = await repos.mcpServers.getRevision(scope, mcpServerId, entry.revision);
+			if (!old || old.endpoint !== current.endpoint || old.authentication !== current.authentication) throw unavailable();
+			const names = tools.map((tool) => tool.name);
+			entry.tool_allowlist = entry.follow === "all" ? names : entry.tool_allowlist.filter((name) => names.includes(name));
+			entry.revision = revision;
+			await saveDirectCapabilities({
+				client, repos, credentialBox, tenantId, keyId: String(key.id), capabilities,
+				expectedRevision: Number(key.direct_capability_revision), followingServer: serverId,
+			});
+		} catch {
+			skipped++;
+		}
+	}
+	return skipped;
 }

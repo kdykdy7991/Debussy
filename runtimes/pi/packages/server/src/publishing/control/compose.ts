@@ -17,6 +17,7 @@ import type { PublishingRepositories } from "../../publishing/repositories.ts";
 import type { HttpRequestHandler } from "../../types.ts";
 import type { PublishingConfig } from "../config.ts";
 import { parseIdOrThrow, type TenantId } from "../domain/ids.ts";
+import { WorkCredentialBox } from "../../orchestration/credentials.ts";
 import { startMcpAutoSync } from "../mcp/auto-sync.ts";
 import { McpSecretBox } from "../mcp/secret-box.ts";
 import { PreviewTicketService } from "../preview-ticket.ts";
@@ -114,6 +115,7 @@ export async function composeControlPlane(options: {
 		embedBaseUrl: publishing.embedBaseUrl,
 	});
 	const controlService = new ControlService({
+		mcpUpdates: { client, credentialBox: publishing.mcpSecretMasterKey ? new WorkCredentialBox(publishing.mcpSecretMasterKey) : undefined },
 		repositories,
 		catalog,
 		embedBaseUrl: publishing.embedBaseUrl,

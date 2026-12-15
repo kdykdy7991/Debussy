@@ -39,6 +39,7 @@ const localToolsSchema = z.array(z.literal("bash")).max(1);
 export const directCapabilityServerSchema = z
 	.object({
 		server_id: serverId,
+		follow: z.enum(["selected", "all"]).optional(),
 		revision: z.number().int().min(1),
 		authentication: z.enum(["none", "bearer", "api_key"]),
 		tool_allowlist: z.array(z.string().min(1).max(128)).min(1).max(128),

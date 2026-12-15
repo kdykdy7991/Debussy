@@ -439,12 +439,16 @@ describe.skipIf(!pgUp)("Router V1 migration from the pre-Router baseline", () =>
 			"0039_router_context_inheritance.sql",
 			"0040_router_live_context_counts.sql",
 			"0041_router_refold_v2_default.sql",
+			"0042_router_key_tool_credentials.sql",
+			"0043_sandbox_egress_allowlist.sql",
+			"0044_router_workspace_read_events.sql",
+			"0045_mcp_sync_policy.sql",
 		]);
 		expect((await runMigrations(client)).applied).toEqual([]);
 		const versions = (await client.run("select version from _migrations order by version")).map((row) =>
 			String(row.version),
 		);
-		expect(versions).toHaveLength(41);
+		expect(versions).toHaveLength(45);
 	});
 
 	test("context management events require an internal Operation and preserve the sandbox constraint", async () => {

@@ -28,13 +28,15 @@ export function startMcpAutoSync(options: {
 			} while (cursor !== undefined && !closed);
 			for (const server of servers) {
 				if (closed) break;
-				if (server.status !== "enabled") continue;
+				if (server.status !== "enabled" || server.autoSync === false) continue;
 				try {
 					const result = await options.service.syncMcpTools({
 						tenantId: options.tenantId,
 						mcpServerId: server.mcpServerId,
 						signal: abort.signal,
 					});
+					if (result.ok && result.data.skippedKeys && !closed)
+						options.log?.(`MCP sync retained ${result.data.skippedKeys} previous Key bindings (${server.mcpServerId})`);
 					if (!result.ok && !closed)
 						options.log?.(`MCP automatic sync failed (${server.mcpServerId}): ${result.error.code}`);
 				} catch {
@@ -56,7 +58,7 @@ export function startMcpAutoSync(options: {
 	};
 	const timer = setInterval(() => {
 		void run();
-	}, options.intervalMs ?? 60_000);
+	}, options.intervalMs ?? 6 * 60 * 60_000);
 	timer.unref();
 	void run();
 	return {

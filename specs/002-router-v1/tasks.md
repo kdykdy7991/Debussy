@@ -107,3 +107,8 @@
 - [x] 公开 Swagger 复用六条 Router OpenAPI 定义。HTTP 契约与 Schema 定点测试 12 项通过，覆盖已发布路径、Schema 引用、API Key 鉴权和旧文档路径。
 
 Swagger 页面收口为 Router V1 与 MCP 发现。Integration OpenAPI 保留独立地址，已退役的 Key Run 路径退出 API Key 文档。HTTP 契约、Schema 与代理定点测试共 14 项通过。
+
+### MCP 自动更新
+
+- [x] 实现六小时检查、Server 策略和同版本规则继承。
+- [x] 实现 Key 跟随和管理界面，验证权限、凭据和版本兼容。

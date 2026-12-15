@@ -333,14 +333,17 @@ export function AdminMcpPage(): React.ReactElement {
 							<Overview
 								detail={selected}
 								busy={busy}
+								onPolicy={(autoSync, inheritRules) =>
+									void act("policy", () => api.setSyncPolicy(selected.id, selected.currentRevision, autoSync, inheritRules))
+								}
 								onTest={() =>
 									void act("test", async () => {
 										await api.test(selected.id);
-										const { revision, added, removed, changed } = await api.syncTools(selected.id);
+										const { revision, added, removed, changed, skippedKeys } = await api.syncTools(selected.id);
 										const summary = added.length + removed.length + changed.length
 											? `新增 ${added.length} · 删除 ${removed.length} · 修改 ${changed.length}`
 											: "本次同步工具无变化";
-										setNotice(`「${selected.name}」连接成功 · v${revision} · ${summary}。可在 Revision 历史查看变更。`);
+										setNotice(`「${selected.name}」连接成功 · v${revision} · ${summary}。可在 Revision 历史查看变更。${skippedKeys ? `有 ${skippedKeys} 个 Key 未能跟随，请检查版本、授权及敏感参数。` : ""}`);
 									})
 								}
 								onEdit={() => void editConfig()}
@@ -410,7 +413,7 @@ export function AdminMcpPage(): React.ReactElement {
 							<h3>说明</h3>
 							<ul>
 								<li>全局停用后，所有 Agent 将无法使用该 MCP。</li>
-								<li>系统每分钟检查工具变化，有变化时创建新的 Revision。</li>
+								<li>启用自动同步后每 6 小时检查一次，测试连接可立即同步。</li>
 								<li>工具删除或参数变化可能导致旧 Agent 调用失败，请更新绑定。</li>
 								<li>已发布的 Agent Revision 不会被自动变更。</li>
 							</ul>
@@ -535,6 +538,7 @@ export function AdminMcpPage(): React.ReactElement {
 function Overview({
 	detail,
 	busy,
+	onPolicy,
 	onTest,
 	onEdit,
 	onSecret,
@@ -543,6 +547,7 @@ function Overview({
 }: {
 	readonly detail: McpServerDetail;
 	readonly busy: string | null;
+	readonly onPolicy: (autoSync: boolean, inheritRules: boolean) => void;
 	readonly onTest: () => void;
 	readonly onEdit: () => void;
 	readonly onSecret: () => void;
@@ -596,6 +601,20 @@ function Overview({
 						? `${formatDate(detail.lastTest.at)}${detail.lastTest.latencyMs === null ? "" : ` · 延迟 ${detail.lastTest.latencyMs}ms`}`
 						: "测试连接以确认 Server 和 Tools 是否可用"}
 				</span>
+			</div>
+			<h3 className={styles.quickTitle}>自动更新</h3>
+			<div className={styles.revision}>
+				<label>
+					<input type="checkbox" disabled={busy !== null} checked={detail.autoSync !== false}
+						onChange={(event) => onPolicy(event.target.checked, detail.inheritRules === true)} />
+					每 6 小时同步工具，启动和收到工具变更通知时也检查
+				</label>
+				<p><label>
+					<input type="checkbox" disabled={busy !== null} checked={detail.inheritRules === true}
+						onChange={(event) => onPolicy(detail.autoSync !== false, event.target.checked)} />
+					自动继承敏感参数规则
+				</label></p>
+				<p>规则一致时，新工具也会获得匹配的凭据。请在 API Key 的 MCP 工具中选择跟随方式。</p>
 			</div>
 			<h3 className={styles.quickTitle}>快捷操作</h3>
 			<div className={styles.quickActions}>

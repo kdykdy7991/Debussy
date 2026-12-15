@@ -350,3 +350,7 @@ Router 调用轨迹通过管理员读取 `/api/admin/v1/aaas/keys/{key_id}/route
 链接兼容使用原路径作为别名。`#/aaas-keys` 打开接入管理的 API Key 页，`#/aaas-configurations` 打开兼容配置，`#/orchestration` 打开 Integration 执行记录，`#/conversations/{id}` 继续打开历史详情。Integration 的创建、凭据、配置与调试从接入管理打开，调试历史归执行记录管理。
 
 退役旧创建入口在 API Key HTTP 边界实施。有效 Key 调用旧 POST 返回 410，创建与重放均停止。历史查询、取消和 Integration 路由沿原分发链处理。移除公开文档的新建入口、常规管理导航中的旧 Run 与旧配置入口，保留历史原路径。已确认的本地测试数据按精确 Key、Run、会话归属，在单事务内清理及校验。
+
+### MCP 自动更新
+
+Server 保存自动扫描与规则继承开关，Key 的直接能力按服务保存可选跟随模式。沿用现有审批规则校验、同步版本和 Key 乐观锁。同步、重试及规则发布后按租户推进符合条件的 Key，托管凭据按新版本重新密封。禁止跨地址或认证方式迁移。保留已受理轮次的冻结快照。

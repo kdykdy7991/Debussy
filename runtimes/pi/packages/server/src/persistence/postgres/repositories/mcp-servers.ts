@@ -14,6 +14,8 @@ function serverFromRow(row: Record<string, unknown>): McpServerRecord {
 		mcpServerId: row.id as McpServerId,
 		tenantId: row.tenant_id as TenantId,
 		name: String(row.name),
+		autoSync: row.auto_sync !== false,
+		inheritRules: row.inherit_rules === true,
 		status: row.status as McpServerRecord["status"],
 		currentRevision: Number(row.current_revision),
 		lastTestOk: row.last_test_ok === null ? null : row.last_test_ok === true,
@@ -186,7 +188,7 @@ export function createMcpServerRepository(client: PostgresClient): McpServerRepo
 			return client.transaction(async (tx) => {
 				const rows = await txRows(
 					tx,
-					"select current_revision, status from mcp_servers where tenant_id = $1 and id = $2 and deleted_at is null for update",
+					"select * from mcp_servers where tenant_id = $1 and id = $2 and deleted_at is null for update",
 					input.scope.tenantId,
 					input.mcpServerId,
 				);
@@ -195,6 +197,8 @@ export function createMcpServerRepository(client: PostgresClient): McpServerRepo
 					input.expectedRevision !== undefined &&
 					(Number(rows[0].current_revision) !== input.expectedRevision || rows[0].status !== "enabled")
 				)
+					return undefined;
+				if (input.expectedInheritance !== undefined && input.expectedInheritance !== (rows[0].inherit_rules === true))
 					return undefined;
 				// Both publishing and migration allocate from the same locked,
 				// per-Server maximum so they can never collide on a Revision number.

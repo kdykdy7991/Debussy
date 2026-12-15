@@ -828,6 +828,7 @@ function McpResource({
 								setToolsOpen(true);
 								onChange({
 									...item,
+									follow: undefined,
 									revision: revision.revision,
 									authentication: revision.config.authentication,
 									tool_allowlist: [],
@@ -846,6 +847,30 @@ function McpResource({
 					</AuroraButton>
 				</div>
 			</div>
+			<KeyDropdown
+				label={`${name} 更新策略`}
+				value={item.follow ?? "fixed"}
+				placeholder="固定版本"
+				options={[
+					{ value: "fixed", label: "固定版本" },
+					{ value: "selected", label: "指定工具，自动跟随" },
+					{ value: "all", label: "全部工具，自动跟随" },
+				]}
+				disabled={disabled || !picked}
+				onSelect={(value) => {
+					if (!picked) return;
+					onChange({
+						...item,
+						follow: value === "all" || value === "selected" ? value : undefined,
+						tool_allowlist: value === "all" ? picked.tools.map((tool) => tool.name) : item.tool_allowlist,
+					});
+				}}
+			/>
+			{item.follow === "all" && <p>保存后将授权当前和未来新增的全部工具，包括写入、删除和使用业务凭据的工具。</p>}
+			{item.follow === "selected" && <p>仅跟随已选工具，移除已下线工具，不自动授权新增工具。</p>}
+			{item.follow && detail && item.revision !== detail.currentRevision && (
+				<p>当前绑定 v{item.revision}，最新为 v{detail.currentRevision}。同步后仍未跟随时，请检查连接、工具和敏感参数规则。</p>
+			)}
 			{item.tool_allowlist.length > 0 && (
 				<div className={styles.toolChips}>
 					{item.tool_allowlist.slice(0, 6).map((tool) => (
@@ -878,7 +903,7 @@ function McpResource({
 							name={name}
 							tools={picked.tools}
 							allowlist={item.tool_allowlist}
-							disabled={disabled}
+							disabled={disabled || item.follow === "all"}
 							onChange={(tool_allowlist) => onChange({ ...item, tool_allowlist })}
 						/>
 					)}

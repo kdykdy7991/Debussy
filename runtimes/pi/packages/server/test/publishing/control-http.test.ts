@@ -157,6 +157,7 @@ describe.skipIf(!pgUp)("control plane http api", () => {
 		repos = createPublishingRepositories(client);
 		const tenantId = newTenantId();
 		service = new ControlService({
+			mcpUpdates: { client },
 			repositories: repos,
 			catalog: CATALOG,
 			embedBaseUrl: "https://embed.test",
@@ -277,6 +278,23 @@ describe.skipIf(!pgUp)("control plane http api", () => {
 		});
 		expect(conflict.status).toBe(409);
 		expect(conflict.body.error.code).toBe("AGENT_NAME_CONFLICT");
+	});
+
+	test("MCP sync policy is admin-only, version checked and does not create a revision", async () => {
+		const headers = { authorization: `Bearer ${ADMIN_TOKEN}` };
+		const created = await httpCall({
+			method: "POST", base: httpBase, headers, path: "/api/control/v1/mcp-servers",
+			body: { name: "policy-mcp", config: { transport: "streamable_http", endpoint: "https://mcp.example.com", authentication: "none" } },
+		});
+		expect(created.body.data).toMatchObject({ autoSync: true, inheritRules: false });
+		const path = `/api/control/v1/mcp-servers/${created.body.data.id}`;
+		const body = { autoSync: false, inheritRules: true, revision: 1 };
+		const update = { method: "POST", base: httpBase, path: path + "/sync-policy", body } as const;
+		expect((await httpCall({ ...update, headers: {} })).status).toBe(401);
+		expect((await httpCall({ ...update, headers, body: { ...body, revision: 2 } })).status).toBe(409);
+		expect((await httpCall({ ...update, headers })).status).toBe(200);
+		const detail = await httpCall({ method: "GET", base: httpBase, headers, path });
+		expect(detail.body.data).toMatchObject({ autoSync: false, inheritRules: true, currentRevision: 1 });
 	});
 
 	test("MCP HTTP routes create, list, revise, disable, and soft-delete without exposing a Secret", async () => {

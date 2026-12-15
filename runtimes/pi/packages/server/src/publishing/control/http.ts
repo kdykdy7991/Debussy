@@ -192,6 +192,19 @@ export function createControlHttpHandler(options: ControlHttpHandlerOptions): Ht
 			},
 		},
 		{
+			method: "POST",
+			pattern: /^\/api\/control\/v1\/mcp-servers\/([^/]+)\/sync-policy$/,
+			operation: "mcp-servers.sync-policy",
+			handler: async ({ requestId, body, params }) => {
+				const id = parseMcpServerId(params[0]);
+				const policy = z.object({ autoSync: z.boolean(), inheritRules: z.boolean(), revision: z.number().int().positive() }).strict().safeParse(body);
+				if (!id || !policy.success) return badRequest("invalid MCP sync policy", requestId);
+				const result = await service.setMcpSyncPolicy(tenantId, id, policy.data);
+				if (!result.ok) return serviceError(result.error, requestId);
+				return { status: 200, body: { data: result.data, requestId } };
+			},
+		},
+		{
 			method: "GET",
 			pattern: /^\/api\/control\/v1\/mcp-servers\/([^/]+)\/sensitive-rules$/,
 			operation: "mcp-servers.get-sensitive-rules",

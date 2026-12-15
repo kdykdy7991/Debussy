@@ -207,7 +207,11 @@ History 完整类型：`task.created`、`operation.accepted`、`operation.queued
 
 `GET /api/aaas/v1/mcp-servers` 返回 Server 概要与 `tool_count`；`GET /api/aaas/v1/mcp-servers/{server_id}` 返回该 Server 的冻结工具白名单、公开参数 Schema 与凭据需求。两者共用有效能力解析；范围外 Server 当前返回 `404 NOT_FOUND`，响应不含凭据值。第三阶段已把发现接到 `resolveEffectiveCapabilities`：Router-only Key 默认直接能力；双入口 Key 带 `X-Router-Capability-Scope: router` 使用直接能力，无该头保留旧配置行为；显式 Router 遇到缺失或无效能力直接失败，不回退。公开 Schema 由敏感规则过滤，不含敏感参数。同一解析接口供第四阶段受理复用。
 
-管理端新增 `POST /api/control/v1/mcp-servers/{server_id}/sensitive-rules`，请求 `{ rules: [{ mcpServerId, toolNames, parameter, credentialId }], expected_revision?, reuse_equivalent? }`；路径与规则体的 Server ID 都接受 `mcp_<uuid>` 或裸 UUID，按同一 Server 比较，跨 Server 规则返回 `422 MCP_BINDING_VIOLATION`。批量规则冻结为精确工具集合，返回 `{ revision, created, sensitive_bindings }`。NULL 表示未登记，`[]` 表示明确登记为空；新增或 Schema 已变更的工具在规则发布前不得授权给 Router。Router 发现详情 `required_credentials` 仅包含已授权工具需要的业务凭据条目。此接口不改变旧 AaaS V1 三条发现路径的字段语义。
+管理端新增 `POST /api/control/v1/mcp-servers/{server_id}/sensitive-rules`，请求 `{ rules: [{ mcpServerId, toolNames, parameter, credentialId }], expected_revision?, reuse_equivalent? }`；路径与规则体的 Server ID 都接受 `mcp_<uuid>` 或裸 UUID，按同一 Server 比较，跨 Server 规则返回 `422 MCP_BINDING_VIOLATION`。批量规则冻结为精确工具集合，返回 `{ revision, created, sensitive_bindings }`。NULL 表示未登记，`[]` 表示明确登记为空；新增或 Schema 已变更的工具须经手工发布或按显式继承策略验证并冻结规则后才能授权给 Router。Router 发现详情 `required_credentials` 仅包含已授权工具需要的业务凭据条目。此接口不改变旧 AaaS V1 三条发现路径的字段语义。
+
+管理员通过 `POST /api/control/v1/mcp-servers/{server_id}/sync-policy` 提交 `{revision, autoSync, inheritRules}`，修订过期返回 409。详情返回两个开关，默认分别为开启和关闭。启用继承后，上一版所有工具同用一组非空规则时，对匹配的顶层字符串参数在同步版本内登记；规则不统一时仅沿用同名且输入结构未变的已有审核结果。同步响应的 `skippedKeys` 表示未能切换的 Key 数。
+
+Key 直接能力的每个 `mcp_servers[]` 条目可选 `follow`。省略为固定，`selected` 取原白名单和新版交集，`all` 要求保存时全选并授权未来新增工具。成功同步（含无变化重试）或发布新规则时推进启用的 Router / dual Key。连接变化、授权为空或校验失败保留旧绑定。
 
 ## 管理端
 

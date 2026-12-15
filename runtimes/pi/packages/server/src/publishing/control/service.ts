@@ -104,7 +104,9 @@ import { redactStructured } from "../../logging/redact.ts";
 import { modelParameterCapabilities, validateModelParameters } from "../../model-parameters.ts";
 import { actualInputTokens } from "../../runtime/token-accounting.ts";
 import type { SensitiveRuleBatch } from "../../orchestration/router-capability-contracts.ts";
-import { inheritSensitiveBindings, publishMcpSensitiveRules } from "../../orchestration/router-capability.ts";
+import type { PostgresClient } from "../../persistence/postgres/client.ts";
+import type { WorkCredentialBox } from "../../orchestration/credentials.ts";
+import { followMcpRevision, inheritSensitiveBindings, publishMcpSensitiveRules } from "../../orchestration/router-capability.ts";
 import type {
 	AgentDefinitionId,
 	AuditEventId,
@@ -267,6 +269,7 @@ export interface AuditEventSummary {
 }
 
 export interface ControlServiceOptions {
+	readonly mcpUpdates?: { client: PostgresClient; credentialBox?: WorkCredentialBox };
 	readonly repositories: PublishingRepositories;
 	readonly catalog: CapabilityCatalog;
 	/** Base URL used to build the embedUrl returned on app creation. */
@@ -620,6 +623,7 @@ export interface CurrentAgentDefinitionSource {
 }
 
 export class ControlService {
+	private readonly mcpUpdates: ControlServiceOptions["mcpUpdates"];
 	private readonly repos: PublishingRepositories;
 	private readonly catalog: CapabilityCatalog;
 	private readonly embedBaseUrl: string;
@@ -632,6 +636,7 @@ export class ControlService {
 
 	constructor(options: ControlServiceOptions) {
 		this.repos = options.repositories;
+		this.mcpUpdates = options.mcpUpdates;
 		this.catalog = options.catalog;
 		this.embedBaseUrl = options.embedBaseUrl.replace(/\/+$/, "");
 		this.previewTicketService = options.previewTicketService;
@@ -1950,6 +1955,23 @@ export class ControlService {
 		};
 	}
 
+	async setMcpSyncPolicy(tenantId: TenantId, id: McpServerId, policy: { autoSync: boolean; inheritRules: boolean; revision: number }) {
+		const rows = await this.mcpUpdates?.client.run(
+			`update mcp_servers set auto_sync=$3, inherit_rules=$4, updated_at=now()
+			 where tenant_id=$1 and id=$2 and current_revision=$5 and deleted_at is null returning id`,
+			tenantId, id, policy.autoSync, policy.inheritRules, policy.revision,
+		);
+		if (!rows?.length) return fail("CONFLICT", 409, "请刷新 MCP 版本后重试");
+		await this.writeAudit({ tenantId, action: "mcp-server.sync-policy", resourceType: "mcp_server", resourceId: id, metadata: policy });
+		return { ok: true as const, data: policy };
+	}
+
+	private async advanceKeys(tenantId: TenantId, id: McpServerId, revision: number) {
+		if (!this.mcpUpdates) return 0;
+		const { client, credentialBox } = this.mcpUpdates;
+		return followMcpRevision(client, this.repos, credentialBox, tenantId, id, revision);
+	}
+
 	async getMcpSensitiveRules(tenantId: TenantId, mcpServerId: McpServerId) {
 		const scope = { tenantId };
 		const server = await this.repos.mcpServers.get(scope, mcpServerId);
@@ -1987,6 +2009,7 @@ export class ControlService {
 				expectedRevision: input.expectedRevision,
 				reuseEquivalent: input.reuseEquivalent,
 			});
+			if (result.created) await this.advanceKeys(input.tenantId, input.mcpServerId, result.revision);
 			if (result.created)
 				await this.writeAudit({
 					tenantId: input.tenantId,
@@ -2079,6 +2102,8 @@ export class ControlService {
 				secretConfigured: await this.repos.mcpSecrets.has(scope, input.mcpServerId),
 				updatedAt: server.updatedAt.toISOString(),
 				revisions: revisionViews,
+				autoSync: server.autoSync ?? true,
+				inheritRules: server.inheritRules ?? false,
 				boundAgents: bindings.map((binding) => ({
 					agentId: toPublicId("AgentDefinitionId", binding.agentDefinitionId) as AgentPublicId,
 					agentRevision: binding.agentRevision,
@@ -2214,24 +2239,22 @@ export class ControlService {
 			if (added.length === 0 && removed.length === 0 && changed.length === 0) {
 				return {
 					ok: true,
-					data: { ok: true, revision: connected.data.revision.revision, added, removed, changed },
+					data: { ok: true, revision: connected.data.revision.revision, added, removed, changed,
+						skippedKeys: await this.advanceKeys(input.tenantId, input.mcpServerId, connected.data.revision.revision) },
 				};
 			}
-			// Rules freeze with the Revision: only still-applicable rules are
-			// inherited. New/changed tools keep NULL until rules are published.
+			const server = await this.repos.mcpServers.get({ tenantId: input.tenantId }, input.mcpServerId);
+			const inherit = server?.inheritRules === true;
 			const inherited = inheritSensitiveBindings(
-				oldTools,
-				nextTools.map(({ mcpRevision: _mcpRevision, ...tool }) => tool),
+				oldTools, nextTools.map(({ mcpRevision: _mcpRevision, ...tool }) => tool), inherit,
 			);
-			const reviewed = new Set(inherited.filter((tool) => tool.sensitiveBindings !== null).map((tool) => tool.name));
-			const previousRules = connected.data.revision.sensitiveBindings;
-			const revisionRules = previousRules === null || previousRules === undefined
-				? null
-				: previousRules.filter((binding) => reviewed.has(binding.toolName));
+			const revisionRules = connected.data.revision.sensitiveBindings == null
+				? null : inherited.flatMap((tool) => tool.sensitiveBindings ?? []);
 			const created = await this.repos.mcpServers.addRevision({
 				scope: { tenantId: input.tenantId },
 				mcpServerId: input.mcpServerId,
 				expectedRevision: connected.data.revision.revision,
+				expectedInheritance: inherit,
 				revision: {
 					mcpServerId: connected.data.revision.mcpServerId,
 					tenantId: connected.data.revision.tenantId,
@@ -2251,7 +2274,8 @@ export class ControlService {
 				resourceId: input.mcpServerId,
 				metadata: { revision: created.revision, added, removed, changed },
 			});
-			return { ok: true, data: { ok: true, revision: created.revision, added, removed, changed } };
+			const skippedKeys = await this.advanceKeys(input.tenantId, input.mcpServerId, created.revision);
+			return { ok: true, data: { ok: true, revision: created.revision, added, removed, changed, skippedKeys } };
 		} catch {
 			return fail("MCP_SYNC_FAILED", 422, "MCP Tool discovery failed");
 		} finally {

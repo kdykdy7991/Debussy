@@ -149,6 +149,14 @@ export class McpApi {
 			write: true,
 		});
 	}
+	setSyncPolicy(id: string, revision: number, autoSync: boolean, inheritRules: boolean): Promise<unknown> {
+		return this.request({
+			method: "POST",
+			path: `/api/control/v1/mcp-servers/${encodeURIComponent(id)}/sync-policy`,
+			body: { revision, autoSync, inheritRules },
+			write: true,
+		});
+	}
 	syncTools(id: string): Promise<McpSyncToolsResponse> {
 		return this.request({
 			method: "POST",

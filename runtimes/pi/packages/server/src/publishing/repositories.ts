@@ -202,6 +202,8 @@ export interface SkillRepository {
 }
 
 export interface McpServerRecord {
+	readonly autoSync?: boolean;
+	readonly inheritRules?: boolean;
 	readonly mcpServerId: McpServerId;
 	readonly tenantId: TenantId;
 	readonly name: string;
@@ -286,6 +288,7 @@ export interface McpServerRepository {
 		readonly scope: TenantScope;
 		readonly mcpServerId: McpServerId;
 		readonly expectedRevision?: number;
+		readonly expectedInheritance?: boolean;
 		/** Migration freezes an equivalent Revision without moving the catalog pointer. */
 		readonly advanceCurrentRevision?: boolean;
 		readonly revision: Omit<McpServerRevisionRecord, "revision">;

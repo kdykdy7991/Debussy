@@ -3,6 +3,7 @@
  * snapshot construction and legacy Key migration. Database cases run only on an
  * isolated PostgreSQL database; without one they are reported as NOT RUN.
  */
+import { routerKeyToolCredentialScope } from "../../src/orchestration/router-operation-credentials.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import { OrchestrationStore } from "../../src/orchestration/store.ts";
 import {
 	buildRouterCapabilitySnapshot,
 	expandSensitiveRules,
+	followMcpRevision,
 	inheritSensitiveBindings,
 	publishMcpSensitiveRules,
 	resolveCapabilityScope,
@@ -471,5 +473,64 @@ describe.skipIf(!pgUp)("Router V1 phase three isolated database", () => {
 		const again = await migrateRouterKeys({ client, repos, tenantId, dryRun: false, keyIds: [migratedKeyId] });
 		expect(again.keys[0].status).toBe("skipped");
 		expect(again.revisions).toHaveLength(0);
+	});
+
+	test("sync follows only opted-in keys and reseals credentials for the new revision", async () => {
+		const scope = { tenantId: tenantId as never };
+		const id = serverId.slice(4) as never;
+		const box = new WorkCredentialBox(masterKey);
+		const ids = [];
+		for (const follow of ["all", "selected", undefined]) {
+			const keyId = (await keys.create("sync-" + follow)).record.keyId;
+			ids.push(keyId);
+			await saveDirectCapabilities({
+				client, repos, tenantId, keyId, scope: "router", expectedRevision: 0,
+				credentialBox: box, toolCredentials: { [serverId]: "test-secret" },
+				capabilities: {
+					model: { provider: "test", model_id: "test-model", parameters: {} },
+					mcp_servers: [{ server_id: serverId, revision: 1, authentication: "api_key", tool_allowlist: ["findTicket"], follow }],
+					skills: [],
+					execution_policy: { max_pending_operations: 4, queue_timeout_ms: 3600000, credential_max_ms: 1800000 },
+				},
+			});
+		}
+		const old = await repos.mcpServers.listTools(scope, id, 1);
+		const tools = inheritSensitiveBindings(old, ["findTicket", "newTool"].map((name) => ({
+			...old[0], name, description: "Updated", mcpToolId: newMcpToolId(),
+		})), true);
+		expect(tools[1].sensitiveBindings?.[0]?.toolName).toBe("newTool");
+		expect(inheritSensitiveBindings(old, [{ ...tools[1], inputSchema: {} }], true)[0].sensitiveBindings).toBeNull();
+		const revision = await repos.mcpServers.addRevision({
+			scope, mcpServerId: id, tools,
+			revision: { mcpServerId: id, tenantId: scope.tenantId, transport: "streamable_http", endpoint,
+				authentication: "api_key", createdAt: new Date(), sensitiveBindings: tools.flatMap((tool) => tool.sensitiveBindings ?? []) },
+		});
+		const rev = revision!.revision;
+		expect(await followMcpRevision(client, repos, undefined, scope.tenantId, id, rev)).toBe(2);
+		expect(await followMcpRevision(client, repos, box, scope.tenantId, id, rev)).toBe(0);
+		for (const [index, keyId] of ids.entries()) {
+			const [row] = await client.run("select direct_capabilities,router_tool_credentials from aaas_api_keys where id=$1", keyId);
+			const expected = index === 2 ? 1 : rev;
+			expect(row.direct_capabilities).toMatchObject({ mcp_servers: [{
+				revision: expected, tool_allowlist: index === 0 ? ["findTicket", "newTool"] : ["findTicket"],
+			}] });
+			const stored = (row.router_tool_credentials as Record<string, { sealed: unknown }>)[serverId];
+			expect(box.openValue(routerKeyToolCredentialScope(tenantId, keyId, serverId, expected), stored.sealed)).toBe("test-secret");
+		}
+		const replacement = await repos.mcpServers.addRevision({
+			scope, mcpServerId: id,
+			tools: [{ ...tools[1], mcpToolId: newMcpToolId() }],
+			revision: { ...revision!, sensitiveBindings: tools[1].sensitiveBindings, createdAt: new Date() },
+		});
+		// The selected-only key cannot follow an empty allowlist.
+		expect(await followMcpRevision(client, repos, box, scope.tenantId, id, replacement!.revision)).toBe(1);
+		const [selected] = await client.run("select direct_capabilities from aaas_api_keys where id=$1", ids[1]);
+		expect(selected.direct_capabilities).toMatchObject({ mcp_servers: [{ revision: rev, tool_allowlist: ["findTicket"] }] });
+		const moved = await repos.mcpServers.addRevision({
+			scope, mcpServerId: id,
+			tools: tools.map((tool) => ({ ...tool, mcpToolId: newMcpToolId() })),
+			revision: { ...revision!, endpoint: "https://other.example.test/mcp", createdAt: new Date() },
+		});
+		expect(await followMcpRevision(client, repos, box, scope.tenantId, id, moved!.revision)).toBe(2);
 	});
 });

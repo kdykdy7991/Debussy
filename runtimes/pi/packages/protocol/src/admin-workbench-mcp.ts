@@ -36,6 +36,8 @@ export interface McpServerRevisionSummary {
 }
 
 export interface McpServerDetail extends McpServerSummary {
+	readonly autoSync?: boolean;
+	readonly inheritRules?: boolean;
 	readonly revisions: readonly McpServerRevisionSummary[];
 	readonly boundAgents: readonly (AgentBindingRef & { readonly mcpRevision: number })[];
 	readonly lastTest: {
@@ -73,6 +75,7 @@ export interface McpTestResponse {
 }
 
 export interface McpSyncToolsResponse {
+	readonly skippedKeys?: number;
 	readonly ok: boolean;
 	readonly revision: number;
 	readonly added: readonly string[];
