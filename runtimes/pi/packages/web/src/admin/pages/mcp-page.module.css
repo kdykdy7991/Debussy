@@ -58,3 +58,24 @@
 		padding-inline: 12px;
 	}
 }
+
+.revision {
+	padding: 14px 0;
+	border-top: 1px solid #e7eaee;
+	color: #455467;
+	font-size: 12px;
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.revision article {
+	margin-top: 12px;
+	padding: 12px;
+	border-left: 3px solid #cbd5e1;
+	background: #f8fafc;
+}
+
+.revision p, .revision h4 {
+	margin: 6px 0;
+	white-space: pre-wrap;
+}

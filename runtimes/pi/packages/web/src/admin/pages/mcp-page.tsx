@@ -121,6 +121,7 @@ export function AdminMcpPage(): React.ReactElement {
 	};
 	const act = async (key: string, action: () => Promise<unknown>) => {
 		setBusy(key);
+		setNotice(null);
 		setError(null);
 		try {
 			await action();
@@ -335,7 +336,11 @@ export function AdminMcpPage(): React.ReactElement {
 								onTest={() =>
 									void act("test", async () => {
 										await api.test(selected.id);
-										await api.syncTools(selected.id);
+										const { revision, added, removed, changed } = await api.syncTools(selected.id);
+										const summary = added.length + removed.length + changed.length
+											? `新增 ${added.length} · 删除 ${removed.length} · 修改 ${changed.length}`
+											: "本次同步工具无变化";
+										setNotice(`「${selected.name}」连接成功 · v${revision} · ${summary}。可在 Revision 历史查看变更。`);
 									})
 								}
 								onEdit={() => void editConfig()}
@@ -694,33 +699,71 @@ export function McpToolInputDetails({ tool }: { readonly tool: McpToolRef }): Re
 	);
 }
 
+type Revision = McpServerDetail["revisions"][number];
+
+export function RevisionChanges({ current, previous }: { current: Revision; previous?: Revision }): React.ReactElement {
+	if (!previous) return <span>{current.revision === 1 ? "初始版本" : "缺少上一版本，无法比较"}</span>;
+	const before = new Map(previous.tools.map((tool) => [tool.name, tool]));
+	const after = new Map(current.tools.map((tool) => [tool.name, tool]));
+	const added = current.tools.filter((tool) => !before.has(tool.name));
+	const removed = previous.tools.filter((tool) => !after.has(tool.name));
+	const changed = current.tools.flatMap((tool) => {
+		const old = before.get(tool.name);
+		if (!old) return [];
+		const description = old.description !== tool.description;
+		const schema = old.inputSchemaHash !== tool.inputSchemaHash;
+		if (!description && !schema) return [];
+		return (
+			<article key={tool.name}>
+				<strong>修改 · {tool.name}</strong>
+				{description && (
+					<>
+						<p>原描述 · {old.description ?? "暂无描述"}</p>
+						<p>新描述 · {tool.description ?? "暂无描述"}</p>
+					</>
+				)}
+				{schema && (
+					<>
+						<h4>原输入参数</h4>
+						<McpToolInputDetails tool={old} />
+						<h4>新输入参数</h4>
+						<McpToolInputDetails tool={tool} />
+					</>
+				)}
+			</article>
+		);
+	});
+	if (!added.length && !removed.length && !changed.length) return <span>工具无变化</span>;
+	return (
+		<details className={styles.toolInput}>
+			<summary>
+				查看变更 · v{previous.revision} → v{current.revision} · 新增 {added.length} · 删除 {removed.length} · 修改 {changed.length}
+			</summary>
+			{[...added, ...removed].map((tool) => (
+				<article key={tool.name}>
+					<strong>{after.has(tool.name) ? "新增" : "删除"} · {tool.name}</strong>
+					<p>{tool.description ?? "暂无描述"}</p>
+					<McpToolInputDetails tool={tool} />
+				</article>
+			))}
+			{changed}
+		</details>
+	);
+}
+
 function Revisions({ detail }: { readonly detail: McpServerDetail }): React.ReactElement {
+	const versions = new Map(detail.revisions.map((item) => [item.revision, item]));
 	return (
 		<>
 			<h2>Revision 历史</h2>
-			<table className={styles.innerTable}>
-				<thead>
-					<tr>
-						<th>Revision</th>
-						<th>服务地址</th>
-						<th>工具数</th>
-						<th>创建时间</th>
-					</tr>
-				</thead>
-				<tbody>
-					{detail.revisions.map((revision) => (
-						<tr key={revision.revision}>
-							<td>
-								v{revision.revision}
-								{revision.revision === detail.currentRevision ? "（当前）" : ""}
-							</td>
-							<td>{revision.config.endpoint}</td>
-							<td>{revision.tools.length}</td>
-							<td>{formatDate(revision.createdAt)}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
+			{[...detail.revisions].sort((a, b) => b.revision - a.revision).map((item) => (
+				<section className={styles.revision} key={`${detail.id}-${item.revision}`}>
+					<strong>v{item.revision}{item.revision === detail.currentRevision ? "（当前）" : ""}</strong>
+					{" · "}{item.tools.length} 个工具 · {formatDate(item.createdAt)}
+					<p>{item.config.endpoint}</p>
+					<RevisionChanges current={item} previous={versions.get(item.revision - 1)} />
+				</section>
+			))}
 		</>
 	);
 }
